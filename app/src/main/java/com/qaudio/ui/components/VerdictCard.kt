@@ -13,8 +13,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,6 +31,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.ui.theme.MonoReadoutStyle
@@ -39,6 +45,10 @@ fun VerdictCard(
     albumArt: ImageBitmap? = null,
     trackTitle: String? = null,
     trackArtist: String? = null,
+    queueIndex: Int = 0,
+    queueTotal: Int = 1,
+    onPreviousTrack: (() -> Unit)? = null,
+    onNextTrack: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val statusColor = when (result.verdict) {
@@ -72,11 +82,42 @@ fun VerdictCard(
                     )
                 }
 
-                Text(
-                    text = String.format(Locale.US, "%.0f%% conf", result.confidence * 100f),
-                    style = MonoReadoutStyle,
-                    color = QAudioColors.TextSecondary
-                )
+                if (queueTotal > 1) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(
+                            onClick = { onPreviousTrack?.invoke() },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SkipPrevious,
+                                contentDescription = "Previous Track",
+                                tint = QAudioColors.TextPrimary
+                            )
+                        }
+                        Text(
+                            text = "${queueIndex + 1}/$queueTotal",
+                            style = MonoReadoutStyle,
+                            fontSize = 12.sp,
+                            color = QAudioColors.LabCyan
+                        )
+                        IconButton(
+                            onClick = { onNextTrack?.invoke() },
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.SkipNext,
+                                contentDescription = "Next Track",
+                                tint = QAudioColors.TextPrimary
+                            )
+                        }
+                    }
+                } else {
+                    Text(
+                        text = String.format(Locale.US, "%.0f%% conf", result.confidence * 100f),
+                        style = MonoReadoutStyle,
+                        color = QAudioColors.TextSecondary
+                    )
+                }
             }
 
             Spacer(modifier = Modifier.height(12.dp))

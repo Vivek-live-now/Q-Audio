@@ -24,14 +24,20 @@ import kotlinx.coroutines.launch
 
 sealed interface InspectUiState {
     data object Idle : InspectUiState
-    data class Loading(val fileName: String) : InspectUiState
+    data class Loading(
+        val fileName: String,
+        val queueIndex: Int = 0,
+        val queueTotal: Int = 1
+    ) : InspectUiState
     data class Success(
         val fileName: String,
         val result: NativeAnalysisResult,
         val albumArt: ImageBitmap? = null,
         val trackTitle: String? = null,
         val trackArtist: String? = null,
-        val trackAlbum: String? = null
+        val trackAlbum: String? = null,
+        val queueIndex: Int = 0,
+        val queueTotal: Int = 1
     ) : InspectUiState
     data class Error(val message: String) : InspectUiState
 }
@@ -39,8 +45,9 @@ sealed interface InspectUiState {
 data class LabSettings(
     val fftSize: Int = 8192,
     val windowType: Int = 0, // 0 = Hann, 1 = Blackman-Harris
+    val channelMode: Int = 0, // 0 = Mono (L+R), 1 = Ch 1 (Left), 2 = Ch 2 (Right)
     val dbFloor: Float = -120f,
-    val palette: SpectrogramPalette = SpectrogramPalette.ASPECT_BLUE
+    val palette: SpectrogramPalette = SpectrogramPalette.STANDARD_BLUE
 )
 
 private data class TrackTagInfo(
@@ -63,16 +70,39 @@ class InspectViewModel : ViewModel() {
     private val _playbackProgress = MutableStateFlow(0f)
     val playbackProgress: StateFlow<Float> = _playbackProgress.asStateFlow()
 
+    private var queueUris: List<Uri> = emptyList()
+    private var queueIndex: Int = 0
     private var lastUri: Uri? = null
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
 
-    fun analyzeUri(context: Context, uri: Uri) {
+    fun analyzeUris(context: Context, uris: List<Uri>) {
+        if (uris.isEmpty()) return
+        queueUris = uris
+        queueIndex = 0
+        analyzeUriInternal(context, uris[0])
+    }
+
+    fun nextTrack(context: Context) {
+        if (queueUris.size <= 1) return
+        queueIndex = (queueIndex + 1) % queueUris.size
+        analyzeUriInternal(context, queueUris[queueIndex])
+    }
+
+    fun previousTrack(context: Context) {
+        if (queueUris.size <= 1) return
+        queueIndex = if (queueIndex > 0) queueIndex - 1 else queueUris.lastIndex
+        analyzeUriInternal(context, queueUris[queueIndex])
+    }
+
+    private fun analyzeUriInternal(context: Context, uri: Uri) {
         stopPlayback()
         lastUri = uri
         val appCtx = context.applicationContext
         val fileName = resolveFileName(appCtx, uri)
-        _uiState.value = InspectUiState.Loading(fileName)
+        val idx = queueIndex
+        val total = queueUris.size.coerceAtLeast(1)
+        _uiState.value = InspectUiState.Loading(fileName, idx, total)
 
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -86,7 +116,8 @@ class InspectViewModel : ViewModel() {
                     NativeAudioEngine.analyzeFd(
                         fd = descriptor.fd,
                         fftSize = current.fftSize,
-                        windowType = current.windowType
+                        windowType = current.windowType,
+                        channelMode = current.channelMode
                     )
                 }
                 if (res.error.isNotBlank()) {
@@ -99,7 +130,9 @@ class InspectViewModel : ViewModel() {
                         albumArt = tags.albumArt,
                         trackTitle = tags.title,
                         trackArtist = tags.artist,
-                        trackAlbum = tags.album
+                        trackAlbum = tags.album,
+                        queueIndex = idx,
+                        queueTotal = total
                     )
                 }
             } catch (t: Throwable) {
@@ -182,8 +215,13 @@ class InspectViewModel : ViewModel() {
         val updated = transform(old)
         _settings.value = updated
         val uri = lastUri
-        if (uri != null && (old.fftSize != updated.fftSize || old.windowType != updated.windowType)) {
-            analyzeUri(context, uri)
+        if (uri != null && (
+                old.fftSize != updated.fftSize ||
+                    old.windowType != updated.windowType ||
+                    old.channelMode != updated.channelMode
+                )
+        ) {
+            analyzeUriInternal(context, uri)
         }
     }
 

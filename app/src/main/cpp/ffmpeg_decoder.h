@@ -18,10 +18,12 @@ struct DecodedAnalysisInput {
 class FfmpegDecoder {
 public:
     // Streams the entire track from an open POSIX fd directly into FftEngine.
+    // channelMode: 0 = Mono (L+R), 1 = Channel 1 (Left), 2 = Channel 2 (Right)
     DecodedAnalysisInput decodeAndAnalyzeFromFd(
         int fd,
         int32_t fftSize,
-        WindowType windowType
+        WindowType windowType,
+        int32_t channelMode = 0
     ) const;
 };
 

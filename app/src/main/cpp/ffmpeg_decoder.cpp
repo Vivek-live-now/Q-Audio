@@ -126,7 +126,8 @@ int32_t readSampleAsRawInt(const AVFrame* frame, int ch, int i, int containerBit
 DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     int fd,
     int32_t fftSize,
-    WindowType windowType
+    WindowType windowType,
+    int32_t channelMode
 ) const {
     DecodedAnalysisInput out;
     int dupFd = ::dup(fd);
@@ -258,16 +259,21 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
             if (avcodec_send_packet(codecCtx, pkt) >= 0) {
                 while (avcodec_receive_frame(codecCtx, frame) >= 0) {
                     const int chCount = std::max(1, frame->ch_layout.nb_channels);
+                    const int targetCh = (channelMode == 2 && chCount >= 2) ? 1 : 0;
                     frameMono.resize(frame->nb_samples);
                     for (int i = 0; i < frame->nb_samples; ++i) {
-                        float mono = 0.0f;
-                        for (int ch = 0; ch < chCount; ++ch) {
-                            mono += readSampleAsFloat(frame, ch, i);
+                        if (channelMode == 1 || channelMode == 2) {
+                            frameMono[i] = readSampleAsFloat(frame, targetCh, i);
+                        } else {
+                            float mono = 0.0f;
+                            for (int ch = 0; ch < chCount; ++ch) {
+                                mono += readSampleAsFloat(frame, ch, i);
+                            }
+                            frameMono[i] = mono / static_cast<float>(chCount);
                         }
-                        frameMono[i] = mono / static_cast<float>(chCount);
                         if (out.rawIntSamples.size() < 500000) {
                             out.rawIntSamples.push_back(
-                                readSampleAsRawInt(frame, 0, i, out.metadata.containerBits)
+                                readSampleAsRawInt(frame, targetCh, i, out.metadata.containerBits)
                             );
                         }
                     }

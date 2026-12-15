@@ -48,5 +48,10 @@ object NativeAudioEngine {
         System.loadLibrary("qaudio_native")
     }
 
-    external fun analyzeFd(fd: Int, fftSize: Int, windowType: Int): NativeAnalysisResult
+    external fun analyzeFd(
+        fd: Int,
+        fftSize: Int,
+        windowType: Int,
+        channelMode: Int = 0
+    ): NativeAnalysisResult
 }

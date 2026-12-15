@@ -3,11 +3,20 @@ package com.qaudio.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,8 +35,9 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
@@ -53,6 +63,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -72,7 +85,7 @@ import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun InspectScreen(viewModel: InspectViewModel) {
     val context = LocalContext.current
@@ -90,10 +103,10 @@ fun InspectScreen(viewModel: InspectViewModel) {
     }
 
     val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            viewModel.analyzeUri(context, uri)
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        if (uris.isNotEmpty()) {
+            viewModel.analyzeUris(context, uris)
         }
     }
 
@@ -109,7 +122,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(QAudioColors.SurfaceGraphite)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (success.albumArt != null) {
@@ -145,12 +158,22 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         fontSize = 11.sp
                     )
                 }
+                if (success.queueTotal > 1) {
+                    IconButton(onClick = { viewModel.previousTrack(context) }) {
+                        Icon(Icons.Default.SkipPrevious, contentDescription = "Previous", tint = Color.White)
+                    }
+                }
                 IconButton(onClick = { viewModel.togglePlayPause(context) }) {
                     Icon(
                         imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                         contentDescription = if (isPlaying) "Pause" else "Play",
                         tint = Color.White
                     )
+                }
+                if (success.queueTotal > 1) {
+                    IconButton(onClick = { viewModel.nextTrack(context) }) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
+                    }
                 }
                 IconButton(onClick = { showLabSheet = true }) {
                     Icon(Icons.Default.Tune, contentDescription = "Lab Settings", tint = QAudioColors.LabCyan)
@@ -251,13 +274,13 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = "Drop in a FLAC, WAV, DSD, ALAC, or MP3",
+                                text = "Select one or more audio tracks",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = QAudioColors.TextPrimary
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Detects upsampled CDs, lossy transcodes & fake 24-bit files.",
+                                text = "FLAC, WAV, DSD, ALAC, MP3 • Detects fake hi-res & padded 24-bit.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = QAudioColors.TextSecondary
                             )
@@ -265,18 +288,10 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     }
 
                     is InspectUiState.Loading -> {
-                        Column(
-                            modifier = Modifier.align(Alignment.Center),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            CircularProgressIndicator(color = QAudioColors.LabCyan)
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Text(
-                                text = "Analyzing full track: ${state.fileName}…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = QAudioColors.TextSecondary
-                            )
-                        }
+                        ScannerLoadingIndicator(
+                            fileName = state.fileName,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
                     }
 
                     is InspectUiState.Error -> {
@@ -301,7 +316,11 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 result = state.result,
                                 albumArt = state.albumArt,
                                 trackTitle = state.trackTitle,
-                                trackArtist = state.trackArtist
+                                trackArtist = state.trackArtist,
+                                queueIndex = state.queueIndex,
+                                queueTotal = state.queueTotal,
+                                onPreviousTrack = { viewModel.previousTrack(context) },
+                                onNextTrack = { viewModel.nextTrack(context) }
                             )
 
                             val tabs = listOf("Spectro", "Spectrum", "Bits", "Info")
@@ -358,6 +377,19 @@ fun InspectScreen(viewModel: InspectViewModel) {
             ) {
                 Text("Lab DSP Settings", style = MaterialTheme.typography.titleMedium)
 
+                Text("Channel", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(0 to "L + R Mono", 1 to "Ch 1 (Left)", 2 to "Ch 2 (Right)").forEach { (mode, label) ->
+                        FilterChip(
+                            selected = settings.channelMode == mode,
+                            onClick = {
+                                viewModel.updateSettings(context) { it.copy(channelMode = mode) }
+                            },
+                            label = { Text(label) }
+                        )
+                    }
+                }
+
                 Text("FFT Size", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(4096, 8192, 16384).forEach { size ->
@@ -385,14 +417,24 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     )
                 }
 
-                Text("Spectrogram Palette", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Spectrogram Theme", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     FilterChip(
-                        selected = settings.palette == SpectrogramPalette.ASPECT_BLUE,
+                        selected = settings.palette == SpectrogramPalette.STANDARD_BLUE,
                         onClick = {
-                            viewModel.updateSettings(context) { it.copy(palette = SpectrogramPalette.ASPECT_BLUE) }
+                            viewModel.updateSettings(context) { it.copy(palette = SpectrogramPalette.STANDARD_BLUE) }
                         },
-                        label = { Text("Blue Spectrum") }
+                        label = { Text("Blue Linear") }
+                    )
+                    FilterChip(
+                        selected = settings.palette == SpectrogramPalette.CLASSIC_BLUE,
+                        onClick = {
+                            viewModel.updateSettings(context) { it.copy(palette = SpectrogramPalette.CLASSIC_BLUE) }
+                        },
+                        label = { Text("Classic Blue") }
                     )
                     FilterChip(
                         selected = settings.palette == SpectrogramPalette.INFERNO,
@@ -426,5 +468,64 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 Spacer(modifier = Modifier.height(16.dp))
             }
         }
+    }
+}
+
+@Composable
+private fun ScannerLoadingIndicator(
+    fileName: String,
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "scanner")
+    val sweep by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sweep"
+    )
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(64.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(QAudioColors.ViewportBlack)
+        ) {
+            val beamX = size.width * sweep
+            val trailW = 48.dp.toPx()
+            val left = (beamX - trailW).coerceAtLeast(0f)
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(Color.Transparent, QAudioColors.LabCyan.copy(alpha = 0.35f)),
+                    startX = left,
+                    endX = beamX
+                ),
+                topLeft = Offset(left, 0f),
+                size = Size(beamX - left, size.height)
+            )
+            drawLine(
+                color = QAudioColors.LabCyan,
+                start = Offset(beamX, 0f),
+                end = Offset(beamX, size.height),
+                strokeWidth = 2.5.dp.toPx()
+            )
+        }
+        Spacer(modifier = Modifier.height(14.dp))
+        Text(
+            text = "Scanning $fileName…",
+            style = MaterialTheme.typography.bodyMedium,
+            color = QAudioColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

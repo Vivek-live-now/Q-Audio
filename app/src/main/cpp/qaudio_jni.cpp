@@ -13,14 +13,17 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
     jobject /* thiz */,
     jint fd,
     jint fftSize,
-    jint windowType
+    jint windowType,
+    jint channelMode
 ) {
     qaudio::WindowType win = (windowType == 1)
         ? qaudio::WindowType::BLACKMAN_HARRIS
         : qaudio::WindowType::HANN;
 
     qaudio::FfmpegDecoder decoder;
-    qaudio::DecodedAnalysisInput decoded = decoder.decodeAndAnalyzeFromFd(fd, fftSize, win);
+    qaudio::DecodedAnalysisInput decoded = decoder.decodeAndAnalyzeFromFd(
+        fd, fftSize, win, channelMode
+    );
 
     jclass resultCls = env->FindClass("com/qaudio/nativebridge/NativeAnalysisResult");
     jmethodID ctor = env->GetMethodID(

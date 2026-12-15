@@ -1,6 +1,9 @@
 package com.qaudio.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
@@ -39,11 +42,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -60,7 +65,8 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class SpectrogramPalette {
-    ASPECT_BLUE,
+    STANDARD_BLUE,
+    CLASSIC_BLUE,
     INFERNO,
     LAB_CYAN
 }
@@ -75,7 +81,7 @@ private data class CrosshairInfo(
 
 private data class ColorStop(val t: Float, val r: Int, val g: Int, val b: Int)
 
-private val ASPECT_BLUE_STOPS = listOf(
+private val STANDARD_BLUE_STOPS = listOf(
     ColorStop(0.00f, 0, 0, 0),
     ColorStop(0.17f, 58, 0, 128),
     ColorStop(0.33f, 0, 32, 255),
@@ -83,6 +89,16 @@ private val ASPECT_BLUE_STOPS = listOf(
     ColorStop(0.67f, 0, 255, 64),
     ColorStop(0.83f, 255, 255, 0),
     ColorStop(1.00f, 255, 0, 0)
+)
+
+private val CLASSIC_BLUE_STOPS = listOf(
+    ColorStop(0.00f, 0, 0, 0),
+    ColorStop(0.08f, 59, 0, 122),
+    ColorStop(0.22f, 0, 24, 255),
+    ColorStop(0.41f, 0, 229, 255),
+    ColorStop(0.58f, 0, 255, 32),
+    ColorStop(0.79f, 255, 255, 0),
+    ColorStop(1.00f, 255, 16, 0)
 )
 
 private val INFERNO_STOPS = listOf(
@@ -104,7 +120,7 @@ private val LAB_CYAN_STOPS = listOf(
 fun SpectrogramCanvas(
     result: NativeAnalysisResult,
     dbFloor: Float = -120f,
-    palette: SpectrogramPalette = SpectrogramPalette.ASPECT_BLUE,
+    palette: SpectrogramPalette = SpectrogramPalette.STANDARD_BLUE,
     playbackProgress: Float = 0f,
     onSeekFraction: ((Float) -> Unit)? = null,
     isFullScreen: Boolean = false,
@@ -145,6 +161,15 @@ fun SpectrogramCanvas(
             magnitudesDb = result.spectrogramDb,
             dbFloor = dbFloor,
             palette = palette
+        )
+    }
+
+    val revealProgress = remember(result) { Animatable(0f) }
+    LaunchedEffect(result) {
+        revealProgress.snapTo(0f)
+        revealProgress.animateTo(
+            targetValue = 1f,
+            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
         )
     }
 
@@ -326,13 +351,38 @@ fun SpectrogramCanvas(
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     viewportWidthPx = size.width.coerceAtLeast(1f)
-                    bitmap?.let { img ->
-                        val dstW = (size.width * zoom).roundToInt()
-                        drawImage(
-                            image = img,
-                            dstOffset = IntOffset(offsetX.roundToInt(), 0),
-                            dstSize = IntSize(dstW, size.height.roundToInt()),
-                            filterQuality = FilterQuality.None
+                    val rev = revealProgress.value
+                    val revealRight = size.width * rev
+
+                    clipRect(right = revealRight) {
+                        bitmap?.let { img ->
+                            val dstW = (size.width * zoom).roundToInt()
+                            drawImage(
+                                image = img,
+                                dstOffset = IntOffset(offsetX.roundToInt(), 0),
+                                dstSize = IntSize(dstW, size.height.roundToInt()),
+                                filterQuality = FilterQuality.None
+                            )
+                        }
+                    }
+
+                    if (rev < 0.999f) {
+                        val trailW = 24.dp.toPx()
+                        val trailLeft = (revealRight - trailW).coerceAtLeast(0f)
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(Color.Transparent, QAudioColors.LabCyan.copy(alpha = 0.35f)),
+                                startX = trailLeft,
+                                endX = revealRight
+                            ),
+                            topLeft = Offset(trailLeft, 0f),
+                            size = Size(revealRight - trailLeft, size.height)
+                        )
+                        drawLine(
+                            color = QAudioColors.LabCyan,
+                            start = Offset(revealRight, 0f),
+                            end = Offset(revealRight, size.height),
+                            strokeWidth = 2.dp.toPx()
                         )
                     }
 
@@ -531,7 +581,8 @@ private fun buildFrequencyTicks(maxFreqHz: Float): List<Float> {
 }
 
 private fun stopsForPalette(palette: SpectrogramPalette): List<ColorStop> = when (palette) {
-    SpectrogramPalette.ASPECT_BLUE -> ASPECT_BLUE_STOPS
+    SpectrogramPalette.STANDARD_BLUE -> STANDARD_BLUE_STOPS
+    SpectrogramPalette.CLASSIC_BLUE -> CLASSIC_BLUE_STOPS
     SpectrogramPalette.INFERNO -> INFERNO_STOPS
     SpectrogramPalette.LAB_CYAN -> LAB_CYAN_STOPS
 }
