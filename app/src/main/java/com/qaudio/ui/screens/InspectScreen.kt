@@ -67,6 +67,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -506,51 +508,135 @@ private fun ScannerLoadingIndicator(
         initialValue = 0f,
         targetValue = 1f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = LinearEasing),
+            animation = tween(durationMillis = 1150, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
         label = "sweep"
+    )
+    val phase by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = (2.0 * kotlin.math.PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "phase"
     )
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 24.dp),
+            .padding(horizontal = 20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .height(170.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(QAudioColors.ViewportBlack)
         ) {
-            val beamX = size.width * sweep
-            val trailW = 48.dp.toPx()
-            val left = (beamX - trailW).coerceAtLeast(0f)
-            drawRect(
-                brush = Brush.horizontalGradient(
-                    colors = listOf(Color.Transparent, QAudioColors.LabCyan.copy(alpha = 0.35f)),
-                    startX = left,
-                    endX = beamX
-                ),
-                topLeft = Offset(left, 0f),
-                size = Size(beamX - left, size.height)
-            )
-            drawLine(
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                // Technical oscilloscope grid
+                for (i in 1..3) {
+                    val y = size.height * (i / 4f)
+                    drawLine(
+                        color = QAudioColors.GridLine.copy(alpha = 0.45f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1f
+                    )
+                }
+                for (i in 1..5) {
+                    val x = size.width * (i / 6f)
+                    drawLine(
+                        color = QAudioColors.GridLine.copy(alpha = 0.35f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, size.height),
+                        strokeWidth = 1f
+                    )
+                }
+
+                // Animated spectrum bars in the background
+                val barCount = 36
+                val barSlot = size.width / barCount
+                for (i in 0 until barCount) {
+                    val u = i.toFloat() / barCount
+                    val env = kotlin.math.sin(u * kotlin.math.PI.toFloat())
+                    val amp = 0.2f + 0.55f * env * (0.5f + 0.5f * kotlin.math.sin(phase * 2f + i * 0.45f))
+                    val barH = size.height * amp * 0.65f
+                    drawRect(
+                        color = QAudioColors.LabTeal.copy(alpha = 0.22f),
+                        topLeft = Offset(i * barSlot + 2f, size.height - barH),
+                        size = Size((barSlot - 4f).coerceAtLeast(2f), barH)
+                    )
+                }
+
+                // Multi-harmonic oscilloscope wave
+                val wavePath = Path()
+                val cy = size.height * 0.5f
+                val steps = 96
+                for (i in 0..steps) {
+                    val u = i.toFloat() / steps
+                    val x = u * size.width
+                    val envelope = kotlin.math.sin(u * kotlin.math.PI.toFloat())
+                    val yOff = (
+                        0.60f * kotlin.math.sin(u * 16f - phase * 2f) +
+                        0.30f * kotlin.math.sin(u * 34f + phase * 3f) +
+                        0.15f * kotlin.math.cos(u * 52f - phase)
+                    ) * envelope * (size.height * 0.28f)
+                    if (i == 0) wavePath.moveTo(x, cy + yOff) else wavePath.lineTo(x, cy + yOff)
+                }
+                drawPath(
+                    path = wavePath,
+                    color = QAudioColors.LabCyan.copy(alpha = 0.85f),
+                    style = Stroke(width = 2.2.dp.toPx())
+                )
+
+                // Sweeping cyan radar scan beam
+                val beamX = size.width * sweep
+                val trailW = 64.dp.toPx()
+                val left = (beamX - trailW).coerceAtLeast(0f)
+                drawRect(
+                    brush = Brush.horizontalGradient(
+                        colors = listOf(Color.Transparent, QAudioColors.LabCyan.copy(alpha = 0.28f)),
+                        startX = left,
+                        endX = beamX
+                    ),
+                    topLeft = Offset(left, 0f),
+                    size = Size(beamX - left, size.height)
+                )
+                drawLine(
+                    color = QAudioColors.LabCyan,
+                    start = Offset(beamX, 0f),
+                    end = Offset(beamX, size.height),
+                    strokeWidth = 2.dp.toPx()
+                )
+            }
+
+            Text(
+                text = "DSP ENGINE • ANALYZING",
+                style = MonoReadoutStyle,
+                fontSize = 10.sp,
                 color = QAudioColors.LabCyan,
-                start = Offset(beamX, 0f),
-                end = Offset(beamX, size.height),
-                strokeWidth = 2.5.dp.toPx()
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(10.dp)
             )
         }
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "Scanning $fileName…",
-            style = MaterialTheme.typography.bodyMedium,
-            color = QAudioColors.TextSecondary,
+            text = fileName,
+            style = MaterialTheme.typography.titleSmall,
+            color = QAudioColors.TextPrimary,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "Computing FFT spectrogram, LUFS, true bits & stereo phase…",
+            style = MaterialTheme.typography.bodySmall,
+            color = QAudioColors.TextSecondary
         )
     }
 }
