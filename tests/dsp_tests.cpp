@@ -5,6 +5,7 @@
 #include "null_test_engine.h"
 #include "stereo_analyzer.h"
 
+#include <algorithm>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
