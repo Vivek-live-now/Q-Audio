@@ -37,7 +37,11 @@ jobs:
 
       - name: Install NDK r27c & CMake
         run: |
-          export PATH="${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin:${PATH}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=${SDK_ROOT}" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=${SDK_ROOT}/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          export PATH="${SDK_ROOT}/cmdline-tools/latest/bin:${PATH}"
           yes | sdkmanager --licenses > /dev/null || true
           sdkmanager "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
 
@@ -50,8 +54,6 @@ jobs:
 
       - name: Build audio-only FFmpeg for arm64-v8a
         if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
         run: |
           chmod +x scripts/build_ffmpeg_android.sh
           ./scripts/build_ffmpeg_android.sh
@@ -62,8 +64,6 @@ jobs:
           gradle-version: 8.10.2
 
       - name: Build & test debug APK
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
         run: |
           gradle testDebugUnitTest assembleDebug --no-daemon
 
