@@ -42,7 +42,6 @@ fun BitDepthView(
     modifier: Modifier = Modifier
 ) {
     val cardMod = if (isFullScreen) modifier.fillMaxSize() else modifier.fillMaxWidth()
-    val chartMod = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(260.dp)
 
     Card(
         modifier = cardMod,
@@ -50,6 +49,7 @@ fun BitDepthView(
         colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
+            val chartMod = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(260.dp)
             Text(
                 text = "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)",
                 style = MaterialTheme.typography.titleSmall,
