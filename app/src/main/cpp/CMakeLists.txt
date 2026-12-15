@@ -25,6 +25,7 @@ find_library(z-lib z)
 target_link_libraries(qaudio_native
     "${FFMPEG_DIR}/lib/libavformat.a"
     "${FFMPEG_DIR}/lib/libavcodec.a"
+    "${FFMPEG_DIR}/lib/libswresample.a"
     "${FFMPEG_DIR}/lib/libavutil.a"
     ${z-lib}
     ${log-lib}
