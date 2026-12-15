@@ -1,0 +1,124 @@
+#include "cutoff_detector.h"
+
+#include <algorithm>
+#include <cmath>
+#include <sstream>
+
+namespace qaudio {
+
+namespace {
+
+float bandPeakDb(const std::vector<float>& specDb, float nyquistHz, float fLow, float fHigh) {
+    if (specDb.empty() || nyquistHz <= 0.0f) return -120.0f;
+    const int32_t numBins = static_cast<int32_t>(specDb.size());
+    int32_t b0 = std::clamp(static_cast<int32_t>((fLow / nyquistHz) * (numBins - 1)), 0, numBins - 1);
+    int32_t b1 = std::clamp(static_cast<int32_t>((fHigh / nyquistHz) * (numBins - 1)), 0, numBins - 1);
+    float peak = -120.0f;
+    for (int32_t b = b0; b <= b1; ++b) {
+        if (specDb[b] > peak) peak = specDb[b];
+    }
+    return peak;
+}
+
+float bandMeanDb(const std::vector<float>& specDb, float nyquistHz, float fLow, float fHigh) {
+    if (specDb.empty() || nyquistHz <= 0.0f) return -120.0f;
+    const int32_t numBins = static_cast<int32_t>(specDb.size());
+    int32_t b0 = std::clamp(static_cast<int32_t>((fLow / nyquistHz) * (numBins - 1)), 0, numBins - 1);
+    int32_t b1 = std::clamp(static_cast<int32_t>((fHigh / nyquistHz) * (numBins - 1)), 0, numBins - 1);
+    if (b1 < b0) return -120.0f;
+    double sum = 0.0;
+    for (int32_t b = b0; b <= b1; ++b) {
+        sum += specDb[b];
+    }
+    return static_cast<float>(sum / (b1 - b0 + 1));
+}
+
+} // namespace
+
+CutoffAnalysis CutoffDetector::analyze(
+    const SpectrogramData& spec,
+    int32_t sampleRate,
+    bool isLosslessCodec
+) const {
+    CutoffAnalysis out;
+    if (spec.peakSpectrumDb.empty() || sampleRate <= 0) {
+        out.verdict = ForensicVerdict::INCONCLUSIVE;
+        out.explanation = "Insufficient audio frames for spectral analysis.";
+        return out;
+    }
+
+    const float nyquist = static_cast<float>(sampleRate) * 0.5f;
+    const auto& peak = spec.peakSpectrumDb;
+    const float refDb = bandPeakDb(peak, nyquist, 1000.0f, 10000.0f);
+
+    if (refDb < -70.0f) {
+        out.verdict = ForensicVerdict::INCONCLUSIVE;
+        out.explanation = "Track is near-silent; cannot reliably detect spectral cutoff.";
+        return out;
+    }
+
+    // Scan downward from 96% of Nyquist in 250 Hz steps to find where real signal begins
+    const float stepHz = 250.0f;
+    const float thresholdDb = std::max(-92.0f, refDb - 48.0f);
+    float detectedCutoff = nyquist;
+
+    for (float f = nyquist * 0.96f; f >= 10000.0f; f -= stepHz) {
+        float localMean = bandMeanDb(peak, nyquist, std::max(0.0f, f - 500.0f), f);
+        if (localMean > thresholdDb) {
+            detectedCutoff = f;
+            break;
+        }
+        detectedCutoff = f;
+    }
+
+    out.detectedCutoffHz = detectedCutoff;
+    if (nyquist > 26000.0f) {
+        out.ultrasonicEnergyDb = bandMeanDb(peak, nyquist, 26000.0f, nyquist * 0.92f);
+    } else {
+        out.ultrasonicEnergyDb = bandMeanDb(peak, nyquist, nyquist * 0.85f, nyquist * 0.98f);
+    }
+
+    if (!isLosslessCodec) {
+        out.verdict = ForensicVerdict::LOSSY_TRANSCODE;
+        out.confidence = 0.98f;
+        std::ostringstream ss;
+        ss << "Lossy codec detected; spectral ceiling at "
+           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
+        out.explanation = ss.str();
+        return out;
+    }
+
+    // Lossless container: check for hidden lossy transcode or CD upsample
+    if (detectedCutoff < 20600.0f) {
+        out.verdict = ForensicVerdict::LOSSY_TRANSCODE;
+        out.confidence = (detectedCutoff < 18500.0f) ? 0.95f : 0.85f;
+        std::ostringstream ss;
+        ss << "Sharp spectral cutoff at "
+           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
+           << " kHz inside a lossless container (typical MP3/AAC transcode).";
+        out.explanation = ss.str();
+    } else if (sampleRate > 48000 && detectedCutoff <= 24500.0f) {
+        out.verdict = ForensicVerdict::UPSAMPLED_CD;
+        out.confidence = 0.88f;
+        std::ostringstream ss;
+        ss << "No significant ultrasonic content above "
+           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
+           << " kHz in a " << (sampleRate / 1000.0f) << " kHz container (likely upsampled CD/48k master).";
+        out.explanation = ss.str();
+    } else if (sampleRate > 48000) {
+        out.verdict = ForensicVerdict::TRUE_HIRES;
+        out.confidence = 0.90f;
+        std::ostringstream ss;
+        ss << "Continuous spectral content up to "
+           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
+        out.explanation = ss.str();
+    } else {
+        out.verdict = ForensicVerdict::CD_QUALITY;
+        out.confidence = 0.92f;
+        out.explanation = "Full-bandwidth 44.1/48 kHz lossless audio.";
+    }
+
+    return out;
+}
+
+} // namespace qaudio

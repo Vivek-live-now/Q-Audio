@@ -1,0 +1,134 @@
+package com.qaudio.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.qaudio.nativebridge.ForensicVerdict
+import com.qaudio.nativebridge.NativeAnalysisResult
+import com.qaudio.ui.theme.MonoReadoutStyle
+import com.qaudio.ui.theme.QAudioColors
+import java.util.Locale
+
+@Composable
+fun VerdictCard(
+    fileName: String,
+    result: NativeAnalysisResult,
+    modifier: Modifier = Modifier
+) {
+    val statusColor = when (result.verdict) {
+        ForensicVerdict.TRUE_HIRES, ForensicVerdict.CD_QUALITY -> QAudioColors.LabTeal
+        ForensicVerdict.UPSAMPLED_CD, ForensicVerdict.INCONCLUSIVE -> QAudioColors.StatusWarning
+        ForensicVerdict.LOSSY_TRANSCODE, ForensicVerdict.FAKE_24BIT -> QAudioColors.StatusDanger
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+    ) {
+        Column(modifier = Modifier.padding(20.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(statusColor.copy(alpha = 0.18f))
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Text(
+                        text = result.verdict.label,
+                        color = statusColor,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                Text(
+                    text = String.format(Locale.US, "%.0f%% conf", result.confidence * 100f),
+                    style = MonoReadoutStyle,
+                    color = QAudioColors.TextSecondary
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Text(
+                text = fileName,
+                style = MaterialTheme.typography.titleMedium,
+                color = QAudioColors.TextPrimary,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1
+            )
+
+            Spacer(modifier = Modifier.height(4.dp))
+
+            Text(
+                text = result.explanation,
+                style = MaterialTheme.typography.bodySmall,
+                color = QAudioColors.TextSecondary
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                MetricCell(
+                    label = "SAMPLE RATE",
+                    value = String.format(Locale.US, "%.1f kHz", result.sampleRate / 1000f)
+                )
+                MetricCell(
+                    label = "TRUE BITS",
+                    value = "${result.effectiveBits}/${result.containerBits}-bit"
+                )
+                MetricCell(
+                    label = "CUTOFF",
+                    value = String.format(Locale.US, "%.1f kHz", result.detectedCutoffHz / 1000f)
+                )
+                MetricCell(
+                    label = "CODEC",
+                    value = result.codecName.uppercase(Locale.US)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MetricCell(label: String, value: String) {
+    Column {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = QAudioColors.TextSecondary
+        )
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = value,
+            style = MonoReadoutStyle,
+            color = QAudioColors.TextPrimary
+        )
+    }
+}

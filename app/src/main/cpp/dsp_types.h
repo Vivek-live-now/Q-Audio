@@ -1,0 +1,69 @@
+#pragma once
+
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace qaudio {
+
+enum class WindowType {
+    HANN = 0,
+    BLACKMAN_HARRIS = 1
+};
+
+enum class ForensicVerdict {
+    TRUE_HIRES = 0,
+    CD_QUALITY = 1,
+    UPSAMPLED_CD = 2,
+    LOSSY_TRANSCODE = 3,
+    FAKE_24BIT = 4,
+    INCONCLUSIVE = 5
+};
+
+struct AudioMetadata {
+    std::string codecName;
+    std::string containerFormat;
+    std::string encoderTag;
+    int32_t sampleRate = 0;
+    int32_t channels = 0;
+    int32_t containerBits = 0;
+    double durationSeconds = 0.0;
+    int64_t bitRate = 0;
+    bool isLosslessCodec = false;
+};
+
+struct BitDepthStats {
+    int32_t containerBits = 0;
+    int32_t effectiveBits = 0;
+    bool isFake24Bit = false;
+    // Activity ratio [0.0, 1.0] for each bit from LSB (0) to MSB (31)
+    std::vector<float> bitActivity;
+};
+
+struct CutoffAnalysis {
+    ForensicVerdict verdict = ForensicVerdict::INCONCLUSIVE;
+    float detectedCutoffHz = 0.0f;
+    float confidence = 0.0f; // 0.0 .. 1.0
+    float ultrasonicEnergyDb = -120.0f;
+    std::string explanation;
+};
+
+struct SpectrogramData {
+    int32_t timeColumns = 0;
+    int32_t freqBins = 0;
+    float maxFreqHz = 0.0f;
+    // Row-major [col * freqBins + bin], normalized dB values in [-120, 0]
+    std::vector<float> magnitudesDb;
+    // Full-resolution average & peak spectra (fftSize / 2 + 1)
+    std::vector<float> meanSpectrumDb;
+    std::vector<float> peakSpectrumDb;
+};
+
+struct AnalysisReport {
+    AudioMetadata metadata;
+    BitDepthStats bitDepth;
+    CutoffAnalysis cutoff;
+    SpectrogramData spectrogram;
+};
+
+} // namespace qaudio

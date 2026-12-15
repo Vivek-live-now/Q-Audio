@@ -1,0 +1,75 @@
+name: Q-Audio Android CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  native-dsp-tests:
+    name: Native C++ DSP Unit Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile and run C++17 DSP tests
+        run: |
+          clang++ -std=c++17 -O2 -Wall -Wextra -Iapp/src/main/cpp \
+            tests/dsp_tests.cpp \
+            app/src/main/cpp/fft_engine.cpp \
+            app/src/main/cpp/cutoff_detector.cpp \
+            app/src/main/cpp/bitdepth_analyzer.cpp \
+            -lm -o dsp_tests
+          ./dsp_tests
+
+  android-build:
+    name: Build Android APK (FFmpeg + NDK)
+    runs-on: ubuntu-latest
+    needs: native-dsp-tests
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Set up Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install NDK r27c & CMake
+        run: |
+          sdkmanager --install "ndk;27.2.12479018" "cmake;3.22.1" "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Cache FFmpeg Android build
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: third_party/ffmpeg-android
+          key: ffmpeg-android-7.1-arm64-v1-${{ hashFiles('scripts/build_ffmpeg_android.sh') }}
+
+      - name: Build audio-only FFmpeg for arm64-v8a
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        run: |
+          chmod +x scripts/build_ffmpeg_android.sh
+          ./scripts/build_ffmpeg_android.sh
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.10.2
+
+      - name: Build & test debug APK
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_SDK_ROOT }}/ndk/27.2.12479018
+        run: |
+          gradle testDebugUnitTest assembleDebug --no-daemon
+
+      - name: Upload Debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Q-Audio-debug-apk
+          path: app/build/outputs/apk/debug/*.apk
