@@ -6,38 +6,50 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun BitDepthView(
     result: NativeAnalysisResult,
+    isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val cardMod = if (isFullScreen) modifier.fillMaxSize() else modifier.fillMaxWidth()
+    val chartMod = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(260.dp)
+
     Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
+        modifier = cardMod,
+        shape = RoundedCornerShape(if (isFullScreen) 0.dp else 16.dp),
         colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             Text(
                 text = "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)",
                 style = MaterialTheme.typography.titleSmall,
@@ -47,9 +59,7 @@ fun BitDepthView(
 
             val bits = result.containerBits.coerceIn(8, 32)
             Canvas(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(160.dp)
+                modifier = chartMod
                     .clip(RoundedCornerShape(10.dp))
                     .background(QAudioColors.ViewportBlack)
                     .padding(12.dp)
@@ -87,45 +97,112 @@ fun BitDepthView(
 @Composable
 fun SpectrumRtaView(
     result: NativeAnalysisResult,
-    dbFloor: Float = -110f,
+    dbFloor: Float = -120f,
+    isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
-    Canvas(
-        modifier = modifier
+    val containerMod = if (isFullScreen) {
+        modifier.fillMaxSize()
+    } else {
+        modifier
             .fillMaxWidth()
-            .height(260.dp)
+            .height(360.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(QAudioColors.ViewportBlack)
-            .padding(12.dp)
+    }
+
+    Column(
+        modifier = containerMod
+            .background(Color.Black)
+            .padding(8.dp)
     ) {
-        val peak = result.peakSpectrumDb
-        val mean = result.meanSpectrumDb
-        if (peak.isEmpty()) return@Canvas
+        Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            // dB Y-axis
+            Column(
+                modifier = Modifier
+                    .width(36.dp)
+                    .fillMaxHeight()
+                    .padding(end = 4.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                val steps = 6
+                val floorInt = dbFloor.roundToInt()
+                for (i in 0..steps) {
+                    Text(
+                        text = "${(floorInt * i) / steps}",
+                        color = QAudioColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    if (i < steps) Spacer(modifier = Modifier.weight(1f))
+                }
+            }
 
-        val range = (0f - dbFloor).coerceAtLeast(10f)
-        val peakPath = Path()
-        val meanPath = Path()
+            Canvas(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(QAudioColors.ViewportBlack)
+            ) {
+                val peak = result.peakSpectrumDb
+                val mean = result.meanSpectrumDb
+                if (peak.isEmpty()) return@Canvas
 
-        val step = (peak.size / 256).coerceAtLeast(1)
-        var first = true
-        for (i in peak.indices step step) {
-            val x = (i.toFloat() / (peak.size - 1)) * size.width
-            val pNorm = ((peak[i] - dbFloor) / range).coerceIn(0f, 1f)
-            val mNorm = ((mean.getOrElse(i) { dbFloor } - dbFloor) / range).coerceIn(0f, 1f)
-            val py = size.height * (1f - pNorm)
-            val my = size.height * (1f - mNorm)
-            if (first) {
-                peakPath.moveTo(x, py)
-                meanPath.moveTo(x, my)
-                first = false
-            } else {
-                peakPath.lineTo(x, py)
-                meanPath.lineTo(x, my)
+                val range = (0f - dbFloor).coerceAtLeast(10f)
+                val peakPath = Path()
+                val meanPath = Path()
+
+                // Gridlines
+                for (i in 1 until 6) {
+                    val y = size.height * (i / 6f)
+                    drawLine(
+                        color = QAudioColors.GridLine.copy(alpha = 0.5f),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = 1f
+                    )
+                }
+
+                val step = (peak.size / 512).coerceAtLeast(1)
+                var first = true
+                for (i in peak.indices step step) {
+                    val x = (i.toFloat() / (peak.size - 1)) * size.width
+                    val pNorm = ((peak[i] - dbFloor) / range).coerceIn(0f, 1f)
+                    val mNorm = ((mean.getOrElse(i) { dbFloor } - dbFloor) / range).coerceIn(0f, 1f)
+                    val py = size.height * (1f - pNorm)
+                    val my = size.height * (1f - mNorm)
+                    if (first) {
+                        peakPath.moveTo(x, py)
+                        meanPath.moveTo(x, my)
+                        first = false
+                    } else {
+                        peakPath.lineTo(x, py)
+                        meanPath.lineTo(x, my)
+                    }
+                }
+
+                drawPath(peakPath, color = QAudioColors.LabCyan, style = Stroke(width = 2.5f))
+                drawPath(meanPath, color = QAudioColors.LabTeal.copy(alpha = 0.7f), style = Stroke(width = 2f))
             }
         }
 
-        drawPath(peakPath, color = QAudioColors.LabCyan, style = Stroke(width = 2.5f))
-        drawPath(meanPath, color = QAudioColors.LabTeal.copy(alpha = 0.7f), style = Stroke(width = 2f))
+        // Frequency X-axis
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 36.dp, top = 4.dp)
+        ) {
+            val ticks = 4
+            for (i in 0..ticks) {
+                val f = (result.maxFreqHz * i) / ticks
+                Text(
+                    text = String.format(Locale.US, "%.0fk", f / 1000f),
+                    color = QAudioColors.TextSecondary,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (i < ticks) Spacer(modifier = Modifier.weight(1f))
+            }
+        }
     }
 }
 

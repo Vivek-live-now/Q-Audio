@@ -3,6 +3,7 @@ package com.qaudio.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,12 +15,17 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -46,7 +52,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +78,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
     val settings by viewModel.settings.collectAsState()
+    val isPlaying by viewModel.isPlaying.collectAsState()
+    val playbackProgress by viewModel.playbackProgress.collectAsState()
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showLabSheet by remember { mutableStateOf(false) }
@@ -99,13 +109,23 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(QAudioColors.SurfaceGraphite)
-                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                if (success.albumArt != null) {
+                    Image(
+                        bitmap = success.albumArt,
+                        contentDescription = "Album Art",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = success.fileName,
+                        text = success.trackTitle?.takeIf { it.isNotBlank() } ?: success.fileName,
                         color = QAudioColors.TextPrimary,
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
@@ -125,6 +145,13 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         fontSize = 11.sp
                     )
                 }
+                IconButton(onClick = { viewModel.togglePlayPause(context) }) {
+                    Icon(
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White
+                    )
+                }
                 IconButton(onClick = { showLabSheet = true }) {
                     Icon(Icons.Default.Tune, contentDescription = "Lab Settings", tint = QAudioColors.LabCyan)
                 }
@@ -135,17 +162,26 @@ fun InspectScreen(viewModel: InspectViewModel) {
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
-                    1 -> SpectrumRtaView(
-                        result = success.result,
-                        dbFloor = settings.dbFloor,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                    else -> SpectrogramCanvas(
+                    0 -> SpectrogramCanvas(
                         result = success.result,
                         dbFloor = settings.dbFloor,
                         palette = settings.palette,
-                        isFullScreen = true,
-                        onToggleFullScreen = { isFullScreen = false }
+                        playbackProgress = playbackProgress,
+                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+                        isFullScreen = true
+                    )
+                    1 -> SpectrumRtaView(
+                        result = success.result,
+                        dbFloor = settings.dbFloor,
+                        isFullScreen = true
+                    )
+                    2 -> BitDepthView(
+                        result = success.result,
+                        isFullScreen = true
+                    )
+                    else -> MetadataPanel(
+                        result = success.result,
+                        modifier = Modifier.fillMaxSize().padding(16.dp)
                     )
                 }
             }
@@ -163,7 +199,14 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         )
                     },
                     actions = {
-                        if (uiState is InspectUiState.Success && (selectedTab == 0 || selectedTab == 1)) {
+                        if (uiState is InspectUiState.Success) {
+                            IconButton(onClick = { viewModel.togglePlayPause(context) }) {
+                                Icon(
+                                    imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                    contentDescription = if (isPlaying) "Pause" else "Play",
+                                    tint = QAudioColors.TextPrimary
+                                )
+                            }
                             IconButton(onClick = { isFullScreen = true }) {
                                 Icon(
                                     imageVector = Icons.Default.Fullscreen,
@@ -253,7 +296,13 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 .padding(bottom = 88.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            VerdictCard(fileName = state.fileName, result = state.result)
+                            VerdictCard(
+                                fileName = state.fileName,
+                                result = state.result,
+                                albumArt = state.albumArt,
+                                trackTitle = state.trackTitle,
+                                trackArtist = state.trackArtist
+                            )
 
                             val tabs = listOf("Spectro", "Spectrum", "Bits", "Info")
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
@@ -278,8 +327,9 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     result = state.result,
                                     dbFloor = settings.dbFloor,
                                     palette = settings.palette,
-                                    isFullScreen = false,
-                                    onToggleFullScreen = { isFullScreen = true }
+                                    playbackProgress = playbackProgress,
+                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+                                    isFullScreen = false
                                 )
                                 1 -> SpectrumRtaView(
                                     result = state.result,

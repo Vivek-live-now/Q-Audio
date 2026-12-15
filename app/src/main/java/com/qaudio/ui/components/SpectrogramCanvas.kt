@@ -2,10 +2,12 @@ package com.qaudio.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,11 +15,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -30,6 +27,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
@@ -54,8 +52,9 @@ fun SpectrogramCanvas(
     result: NativeAnalysisResult,
     dbFloor: Float = -120f,
     palette: SpectrogramPalette = SpectrogramPalette.ASPECT_BLUE,
+    playbackProgress: Float = 0f,
+    onSeekFraction: ((Float) -> Unit)? = null,
     isFullScreen: Boolean = false,
-    onToggleFullScreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -119,7 +118,7 @@ fun SpectrogramCanvas(
                         fontFamily = FontFamily.Monospace
                     )
                     if (i < ticks) {
-                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                        Spacer(modifier = Modifier.weight(1f))
                     }
                 }
             }
@@ -130,6 +129,15 @@ fun SpectrogramCanvas(
                     .weight(1f)
                     .fillMaxHeight()
                     .background(Color.Black)
+                    .pointerInput(onSeekFraction) {
+                        detectTapGestures { tapOffset ->
+                            if (onSeekFraction != null && size.width > 0) {
+                                val totalW = size.width * zoom
+                                val frac = ((tapOffset.x - offsetX) / totalW).coerceIn(0f, 1f)
+                                onSeekFraction(frac)
+                            }
+                        }
+                    }
                     .pointerInput(Unit) {
                         detectTransformGestures { _, pan, gestureZoom, _ ->
                             zoom = (zoom * gestureZoom).coerceIn(1f, 8f)
@@ -143,7 +151,8 @@ fun SpectrogramCanvas(
                         drawImage(
                             image = img,
                             dstOffset = IntOffset(offsetX.roundToInt(), 0),
-                            dstSize = IntSize(dstW, size.height.roundToInt())
+                            dstSize = IntSize(dstW, size.height.roundToInt()),
+                            filterQuality = FilterQuality.None
                         )
                     }
 
@@ -152,7 +161,7 @@ fun SpectrogramCanvas(
                     for (i in 1 until steps) {
                         val y = size.height * (i.toFloat() / steps)
                         drawLine(
-                            color = Color.White.copy(alpha = 0.08f),
+                            color = Color.White.copy(alpha = 0.07f),
                             start = Offset(0f, y),
                             end = Offset(size.width, y),
                             strokeWidth = 1f
@@ -164,27 +173,24 @@ fun SpectrogramCanvas(
                         val ratio = (result.detectedCutoffHz / result.maxFreqHz).coerceIn(0f, 1f)
                         val cutoffY = size.height * (1f - ratio)
                         drawLine(
-                            color = QAudioColors.LabCyan.copy(alpha = 0.75f),
+                            color = QAudioColors.LabCyan.copy(alpha = 0.65f),
                             start = Offset(0f, cutoffY),
                             end = Offset(size.width, cutoffY),
                             strokeWidth = 1.5f
                         )
                     }
-                }
 
-                if (onToggleFullScreen != null) {
-                    IconButton(
-                        onClick = onToggleFullScreen,
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(4.dp)
-                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
-                    ) {
-                        Icon(
-                            imageVector = if (isFullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
-                            contentDescription = if (isFullScreen) "Exit Fullscreen" else "Fullscreen",
-                            tint = Color.White
-                        )
+                    // Playhead line synchronized with audio player
+                    if (playbackProgress > 0f) {
+                        val playX = offsetX + playbackProgress * size.width * zoom
+                        if (playX in 0f..size.width) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.92f),
+                                start = Offset(playX, 0f),
+                                end = Offset(playX, size.height),
+                                strokeWidth = 2.5f
+                            )
+                        }
                     }
                 }
             }
@@ -222,7 +228,7 @@ fun SpectrogramCanvas(
                             fontFamily = FontFamily.Monospace
                         )
                         if (i < dbSteps) {
-                            androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }
@@ -247,7 +253,7 @@ fun SpectrogramCanvas(
                     fontFamily = FontFamily.Monospace
                 )
                 if (i < timeTicks) {
-                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                    Spacer(modifier = Modifier.weight(1f))
                 }
             }
         }
@@ -314,7 +320,6 @@ private fun mapColor(t: Float, palette: SpectrogramPalette): Int {
     val b: Int
     when (palette) {
         SpectrogramPalette.ASPECT_BLUE -> {
-            // Black -> Indigo -> Royal Blue -> Cyan -> Green -> Yellow -> Red
             when {
                 t < 0.14f -> {
                     val u = t / 0.14f

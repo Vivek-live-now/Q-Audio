@@ -1,23 +1,38 @@
 package com.qaudio.ui
 
 import android.content.Context
+import android.graphics.BitmapFactory
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.net.Uri
 import android.provider.OpenableColumns
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeAudioEngine
 import com.qaudio.ui.components.SpectrogramPalette
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 sealed interface InspectUiState {
     data object Idle : InspectUiState
     data class Loading(val fileName: String) : InspectUiState
-    data class Success(val fileName: String, val result: NativeAnalysisResult) : InspectUiState
+    data class Success(
+        val fileName: String,
+        val result: NativeAnalysisResult,
+        val albumArt: ImageBitmap? = null,
+        val trackTitle: String? = null,
+        val trackArtist: String? = null,
+        val trackAlbum: String? = null
+    ) : InspectUiState
     data class Error(val message: String) : InspectUiState
 }
 
@@ -28,6 +43,13 @@ data class LabSettings(
     val palette: SpectrogramPalette = SpectrogramPalette.ASPECT_BLUE
 )
 
+private data class TrackTagInfo(
+    val albumArt: ImageBitmap? = null,
+    val title: String? = null,
+    val artist: String? = null,
+    val album: String? = null
+)
+
 class InspectViewModel : ViewModel() {
     private val _uiState = MutableStateFlow<InspectUiState>(InspectUiState.Idle)
     val uiState: StateFlow<InspectUiState> = _uiState.asStateFlow()
@@ -35,9 +57,18 @@ class InspectViewModel : ViewModel() {
     private val _settings = MutableStateFlow(LabSettings())
     val settings: StateFlow<LabSettings> = _settings.asStateFlow()
 
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _playbackProgress = MutableStateFlow(0f)
+    val playbackProgress: StateFlow<Float> = _playbackProgress.asStateFlow()
+
     private var lastUri: Uri? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var progressJob: Job? = null
 
     fun analyzeUri(context: Context, uri: Uri) {
+        stopPlayback()
         lastUri = uri
         val appCtx = context.applicationContext
         val fileName = resolveFileName(appCtx, uri)
@@ -61,12 +92,91 @@ class InspectViewModel : ViewModel() {
                 if (res.error.isNotBlank()) {
                     _uiState.value = InspectUiState.Error(res.error)
                 } else {
-                    _uiState.value = InspectUiState.Success(fileName, res)
+                    val tags = extractTagInfo(appCtx, uri)
+                    _uiState.value = InspectUiState.Success(
+                        fileName = fileName,
+                        result = res,
+                        albumArt = tags.albumArt,
+                        trackTitle = tags.title,
+                        trackArtist = tags.artist,
+                        trackAlbum = tags.album
+                    )
                 }
             } catch (t: Throwable) {
                 _uiState.value = InspectUiState.Error(t.message ?: "Unexpected analysis error.")
             }
         }
+    }
+
+    fun togglePlayPause(context: Context) {
+        val uri = lastUri ?: return
+        val player = mediaPlayer
+        if (player != null) {
+            if (player.isPlaying) {
+                player.pause()
+                _isPlaying.value = false
+                progressJob?.cancel()
+            } else {
+                player.start()
+                _isPlaying.value = true
+                startProgressLoop()
+            }
+            return
+        }
+
+        try {
+            val newPlayer = MediaPlayer().apply {
+                setDataSource(context.applicationContext, uri)
+                prepare()
+                setOnCompletionListener {
+                    _isPlaying.value = false
+                    _playbackProgress.value = 0f
+                    progressJob?.cancel()
+                }
+                start()
+            }
+            mediaPlayer = newPlayer
+            _isPlaying.value = true
+            startProgressLoop()
+        } catch (_: Throwable) {
+            _isPlaying.value = false
+        }
+    }
+
+    fun seekToFraction(context: Context, fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (mediaPlayer == null) {
+            togglePlayPause(context)
+        }
+        mediaPlayer?.let { player ->
+            val dur = player.duration
+            if (dur > 0) {
+                player.seekTo((dur * clamped).toInt())
+                _playbackProgress.value = clamped
+            }
+        }
+    }
+
+    private fun startProgressLoop() {
+        progressJob?.cancel()
+        progressJob = viewModelScope.launch {
+            while (isActive) {
+                val player = mediaPlayer
+                if (player != null && player.isPlaying && player.duration > 0) {
+                    _playbackProgress.value = (player.currentPosition.toFloat() / player.duration).coerceIn(0f, 1f)
+                }
+                delay(50L)
+            }
+        }
+    }
+
+    private fun stopPlayback() {
+        progressJob?.cancel()
+        progressJob = null
+        mediaPlayer?.release()
+        mediaPlayer = null
+        _isPlaying.value = false
+        _playbackProgress.value = 0f
     }
 
     fun updateSettings(context: Context, transform: (LabSettings) -> LabSettings) {
@@ -79,6 +189,27 @@ class InspectViewModel : ViewModel() {
         }
     }
 
+    private fun extractTagInfo(context: Context, uri: Uri): TrackTagInfo {
+        val mmr = MediaMetadataRetriever()
+        return try {
+            mmr.setDataSource(context, uri)
+            val artBytes = mmr.embeddedPicture
+            val artBitmap = artBytes?.let {
+                BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap()
+            }
+            TrackTagInfo(
+                albumArt = artBitmap,
+                title = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE),
+                artist = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST),
+                album = mmr.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM)
+            )
+        } catch (_: Throwable) {
+            TrackTagInfo()
+        } finally {
+            runCatching { mmr.release() }
+        }
+    }
+
     private fun resolveFileName(context: Context, uri: Uri): String {
         context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
             val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
@@ -87,5 +218,10 @@ class InspectViewModel : ViewModel() {
             }
         }
         return uri.lastPathSegment ?: "Audio Track"
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        stopPlayback()
     }
 }

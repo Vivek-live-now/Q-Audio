@@ -244,8 +244,8 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     fft.beginStream(
         codecCtx->sample_rate,
         out.metadata.durationSeconds,
-        540,
-        320
+        960,
+        640
     );
 
     pkt = av_packet_alloc();
