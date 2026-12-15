@@ -249,9 +249,21 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
         1440
     );
 
+    LoudnessAnalyzer loudnessAnalyzer;
+    loudnessAnalyzer.reset(codecCtx->sample_rate, codecCtx->ch_layout.nb_channels);
+
+    StereoAnalyzer stereoAnalyzer;
+    stereoAnalyzer.reset(
+        codecCtx->sample_rate,
+        codecCtx->ch_layout.nb_channels,
+        out.metadata.durationSeconds
+    );
+
     pkt = av_packet_alloc();
     frame = av_frame_alloc();
     std::vector<float> frameMono;
+    std::vector<float> frameLeft;
+    std::vector<float> frameRight;
     uint64_t totalSamples = 0;
 
     while (av_read_frame(fmtCtx, pkt) >= 0) {
@@ -261,9 +273,16 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
                     const int chCount = std::max(1, frame->ch_layout.nb_channels);
                     const int targetCh = (channelMode == 2 && chCount >= 2) ? 1 : 0;
                     frameMono.resize(frame->nb_samples);
+                    frameLeft.resize(frame->nb_samples);
+                    frameRight.resize(frame->nb_samples);
                     for (int i = 0; i < frame->nb_samples; ++i) {
+                        float sL = readSampleAsFloat(frame, 0, i);
+                        float sR = (chCount >= 2) ? readSampleAsFloat(frame, 1, i) : sL;
+                        frameLeft[i] = sL;
+                        frameRight[i] = sR;
+
                         if (channelMode == 1 || channelMode == 2) {
-                            frameMono[i] = readSampleAsFloat(frame, targetCh, i);
+                            frameMono[i] = (targetCh == 1) ? sR : sL;
                         } else {
                             float mono = 0.0f;
                             for (int ch = 0; ch < chCount; ++ch) {
@@ -279,6 +298,16 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
                     }
                     totalSamples += static_cast<uint64_t>(frame->nb_samples);
                     fft.pushStreamSamples(frameMono.data(), frameMono.size());
+                    loudnessAnalyzer.pushFrames(
+                        frameLeft.data(),
+                        (chCount >= 2) ? frameRight.data() : nullptr,
+                        frame->nb_samples
+                    );
+                    stereoAnalyzer.pushFrames(
+                        frameLeft.data(),
+                        (chCount >= 2) ? frameRight.data() : nullptr,
+                        frame->nb_samples
+                    );
                 }
             }
         }
@@ -294,6 +323,8 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
         out.metadata.durationSeconds = static_cast<double>(totalSamples) / out.metadata.sampleRate;
     }
     out.spectrogram = fft.finishStream();
+    out.loudness = loudnessAnalyzer.finish();
+    out.stereo = stereoAnalyzer.finish();
     return out;
 }
 

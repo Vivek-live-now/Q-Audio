@@ -30,7 +30,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         resultCls,
         "<init>",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
-        "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F)V"
+        "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
+        "FFFFFFFIIFFFFZZLjava/lang/String;[F)V"
     );
 
     auto makeStr = [&](const std::string& s) {
@@ -49,6 +50,12 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             makeStr(decoded.error),
             env->NewFloatArray(0),
             env->NewFloatArray(0),
+            env->NewFloatArray(0),
+            -70.0f, -70.0f, 0.0f, -120.0f, -120.0f, -120.0f, 0.0f,
+            0, 0,
+            1.0f, 1.0f, 0.0f, 0.0f,
+            JNI_FALSE, JNI_FALSE,
+            makeStr(""),
             env->NewFloatArray(0)
         );
     }
@@ -81,6 +88,9 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         return arr;
     };
 
+    const auto& l = decoded.loudness;
+    const auto& st = decoded.stereo;
+
     return env->NewObject(
         resultCls, ctor,
         makeStr(""),
@@ -105,6 +115,23 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         makeStr(cutoff.explanation),
         toFloatArray(spec.magnitudesDb),
         toFloatArray(spec.meanSpectrumDb),
-        toFloatArray(spec.peakSpectrumDb)
+        toFloatArray(spec.peakSpectrumDb),
+        l.integratedLufs,
+        l.maxShortTermLufs,
+        l.loudnessRangeLu,
+        l.truePeakDbtp,
+        l.samplePeakDbfs,
+        l.rmsDbfs,
+        l.crestFactorDb,
+        l.drScore,
+        l.clippedSamples,
+        st.correlation,
+        st.minCorrelation,
+        st.midSideRatioDb,
+        st.balanceDb,
+        st.isFakeStereo ? JNI_TRUE : JNI_FALSE,
+        st.isPhaseInverted ? JNI_TRUE : JNI_FALSE,
+        makeStr(st.statusLabel),
+        toFloatArray(st.vectorscopePoints)
     );
 }

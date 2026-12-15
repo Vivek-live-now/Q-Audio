@@ -37,7 +37,24 @@ class NativeAnalysisResult(
     val explanation: String,
     val spectrogramDb: FloatArray,
     val meanSpectrumDb: FloatArray,
-    val peakSpectrumDb: FloatArray
+    val peakSpectrumDb: FloatArray,
+    val integratedLufs: Float,
+    val maxShortTermLufs: Float,
+    val loudnessRangeLu: Float,
+    val truePeakDbtp: Float,
+    val samplePeakDbfs: Float,
+    val rmsDbfs: Float,
+    val crestFactorDb: Float,
+    val drScore: Int,
+    val clippedSamples: Int,
+    val stereoCorrelation: Float,
+    val minStereoCorrelation: Float,
+    val midSideRatioDb: Float,
+    val stereoBalanceDb: Float,
+    val isFakeStereo: Boolean,
+    val isPhaseInverted: Boolean,
+    val stereoStatusLabel: String,
+    val vectorscopePoints: FloatArray
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)

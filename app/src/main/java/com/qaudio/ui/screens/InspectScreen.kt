@@ -76,10 +76,12 @@ import androidx.compose.ui.unit.sp
 import com.qaudio.ui.InspectUiState
 import com.qaudio.ui.InspectViewModel
 import com.qaudio.ui.components.BitDepthView
+import com.qaudio.ui.components.LoudnessView
 import com.qaudio.ui.components.MetadataPanel
 import com.qaudio.ui.components.SpectrogramCanvas
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.components.SpectrumRtaView
+import com.qaudio.ui.components.StereoView
 import com.qaudio.ui.components.VerdictCard
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
@@ -198,14 +200,25 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         dbFloor = settings.dbFloor,
                         isFullScreen = true
                     )
-                    2 -> BitDepthView(
+                    2 -> LoudnessView(
                         result = success.result,
                         isFullScreen = true
                     )
-                    else -> MetadataPanel(
+                    3 -> StereoView(
                         result = success.result,
-                        modifier = Modifier.fillMaxSize().padding(16.dp)
+                        isFullScreen = true
                     )
+                    else -> Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(QAudioColors.SurfaceGraphite)
+                            .verticalScroll(rememberScrollState())
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        BitDepthView(result = success.result)
+                        MetadataPanel(result = success.result)
+                    }
                 }
             }
         }
@@ -323,17 +336,18 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 onNextTrack = { viewModel.nextTrack(context) }
                             )
 
-                            val tabs = listOf("Spectro", "Spectrum", "Bits", "Info")
+                            val tabs = listOf("Spectro", "RTA", "LUFS", "Stereo", "Bits")
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 tabs.forEachIndexed { index, label ->
                                     SegmentedButton(
                                         selected = selectedTab == index,
                                         onClick = { selectedTab = index },
-                                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size)
+                                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                                        icon = {}
                                     ) {
                                         Text(
                                             text = label,
-                                            fontSize = 12.sp,
+                                            fontSize = 11.sp,
                                             maxLines = 1,
                                             softWrap = false
                                         )
@@ -354,8 +368,12 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     result = state.result,
                                     dbFloor = settings.dbFloor
                                 )
-                                2 -> BitDepthView(result = state.result)
-                                3 -> MetadataPanel(result = state.result)
+                                2 -> LoudnessView(result = state.result)
+                                3 -> StereoView(result = state.result)
+                                4 -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                    BitDepthView(result = state.result)
+                                    MetadataPanel(result = state.result)
+                                }
                             }
                         }
                     }
@@ -422,6 +440,13 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    FilterChip(
+                        selected = settings.palette == SpectrogramPalette.SPEK,
+                        onClick = {
+                            viewModel.updateSettings(context) { it.copy(palette = SpectrogramPalette.SPEK) }
+                        },
+                        label = { Text("Spek") }
+                    )
                     FilterChip(
                         selected = settings.palette == SpectrogramPalette.STANDARD_BLUE,
                         onClick = {

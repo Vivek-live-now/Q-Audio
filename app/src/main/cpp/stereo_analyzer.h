@@ -1,0 +1,39 @@
+#pragma once
+
+#include "dsp_types.h"
+#include <cstdint>
+#include <vector>
+
+namespace qaudio {
+
+class StereoAnalyzer {
+public:
+    void reset(int32_t sampleRate, int32_t channels, double expectedDurationSeconds);
+    void pushFrames(const float* left, const float* right, size_t count);
+    StereoStats finish() const;
+
+private:
+    int32_t sampleRate_ = 48000;
+    int32_t channels_ = 2;
+
+    double sumLL_ = 0.0;
+    double sumRR_ = 0.0;
+    double sumLR_ = 0.0;
+    double sumMidSq_ = 0.0;
+    double sumSideSq_ = 0.0;
+
+    // Block correlation tracking for minCorrelation
+    size_t blockSamples_ = 4096;
+    size_t curBlockCount_ = 0;
+    double blkLL_ = 0.0;
+    double blkRR_ = 0.0;
+    double blkLR_ = 0.0;
+    float minCorr_ = 1.0f;
+
+    // Strided vectorscope point sampling (up to 2400 (mid, side) points)
+    size_t pointStride_ = 64;
+    size_t sampleCounter_ = 0;
+    std::vector<float> points_;
+};
+
+} // namespace qaudio

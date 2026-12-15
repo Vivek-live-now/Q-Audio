@@ -1,6 +1,8 @@
 #include "bitdepth_analyzer.h"
 #include "cutoff_detector.h"
 #include "fft_engine.h"
+#include "loudness_analyzer.h"
+#include "stereo_analyzer.h"
 
 #include <cassert>
 #include <cmath>
@@ -100,6 +102,58 @@ int main() {
         std::cout << "[Test 6] Streaming 96k cutoff=" << res.detectedCutoffHz
                   << " Hz cols=" << spec.timeColumns << "\n";
         assert(res.verdict == qaudio::ForensicVerdict::TRUE_HIRES);
+    }
+
+    // 7. Loudness & DR: 1 kHz 0.5-amplitude stereo sine (~ -6.02 dBFS peak, ~ -9.03 dBFS RMS, DR ~ 3)
+    {
+        const int sr = 48000;
+        const size_t n = sr * 4;
+        std::vector<float> l(n), r(n);
+        for (size_t i = 0; i < n; ++i) {
+            float s = 0.5f * std::sin(2.0f * kPi * 1000.0f * static_cast<float>(i) / sr);
+            l[i] = s;
+            r[i] = s;
+        }
+        qaudio::LoudnessAnalyzer la;
+        la.reset(sr, 2);
+        la.pushFrames(l.data(), r.data(), n);
+        auto ls = la.finish();
+        std::cout << "[Test 7] Loudness LUFS=" << ls.integratedLufs
+                  << " dBTP=" << ls.truePeakDbtp
+                  << " DR=" << ls.drScore << "\n";
+        assert(ls.integratedLufs > -10.0f && ls.integratedLufs < -3.0f);
+        assert(ls.truePeakDbtp > -6.5f && ls.truePeakDbtp < -5.5f);
+        assert(ls.clippedSamples == 0);
+    }
+
+    // 8. Stereo analyzer: dual-mono -> fake stereo; inverted R -> phase inverted
+    {
+        const int sr = 48000;
+        const size_t n = sr * 1;
+        std::vector<float> l(n), rSame(n), rInv(n);
+        for (size_t i = 0; i < n; ++i) {
+            float s = 0.4f * std::sin(2.0f * kPi * 440.0f * static_cast<float>(i) / sr);
+            l[i] = s;
+            rSame[i] = s;
+            rInv[i] = -s;
+        }
+        qaudio::StereoAnalyzer sa1;
+        sa1.reset(sr, 2, 1.0);
+        sa1.pushFrames(l.data(), rSame.data(), n);
+        auto st1 = sa1.finish();
+        std::cout << "[Test 8a] Dual-mono corr=" << st1.correlation
+                  << " fakeStereo=" << st1.isFakeStereo << "\n";
+        assert(st1.isFakeStereo);
+        assert(st1.correlation > 0.999f);
+
+        qaudio::StereoAnalyzer sa2;
+        sa2.reset(sr, 2, 1.0);
+        sa2.pushFrames(l.data(), rInv.data(), n);
+        auto st2 = sa2.finish();
+        std::cout << "[Test 8b] Inverted corr=" << st2.correlation
+                  << " inverted=" << st2.isPhaseInverted << "\n";
+        assert(st2.isPhaseInverted);
+        assert(st2.correlation < -0.999f);
     }
 
     std::cout << "All Q-Audio C++ DSP tests passed!\n";

@@ -2,6 +2,8 @@
 
 #include "dsp_types.h"
 #include "fft_engine.h"
+#include "loudness_analyzer.h"
+#include "stereo_analyzer.h"
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -11,13 +13,15 @@ namespace qaudio {
 struct DecodedAnalysisInput {
     AudioMetadata metadata;
     SpectrogramData spectrogram;
+    LoudnessStats loudness;
+    StereoStats stereo;
     std::vector<int32_t> rawIntSamples;
     std::string error;
 };
 
 class FfmpegDecoder {
 public:
-    // Streams the entire track from an open POSIX fd directly into FftEngine.
+    // Streams the entire track from an open POSIX fd directly into FftEngine, LoudnessAnalyzer & StereoAnalyzer.
     // channelMode: 0 = Mono (L+R), 1 = Channel 1 (Left), 2 = Channel 2 (Right)
     DecodedAnalysisInput decodeAndAnalyzeFromFd(
         int fd,

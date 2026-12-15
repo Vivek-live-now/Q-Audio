@@ -65,6 +65,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class SpectrogramPalette {
+    SPEK,
     STANDARD_BLUE,
     CLASSIC_BLUE,
     INFERNO,
@@ -581,14 +582,67 @@ private fun buildFrequencyTicks(maxFreqHz: Float): List<Float> {
 }
 
 private fun stopsForPalette(palette: SpectrogramPalette): List<ColorStop> = when (palette) {
+    SpectrogramPalette.SPEK -> STANDARD_BLUE_STOPS // unused directly; spekColor() handles SPEK
     SpectrogramPalette.STANDARD_BLUE -> STANDARD_BLUE_STOPS
     SpectrogramPalette.CLASSIC_BLUE -> CLASSIC_BLUE_STOPS
     SpectrogramPalette.INFERNO -> INFERNO_STOPS
     SpectrogramPalette.LAB_CYAN -> LAB_CYAN_STOPS
 }
 
-private fun scalePreviewColors(palette: SpectrogramPalette): List<Color> =
-    stopsForPalette(palette).reversed().map { Color(it.r, it.g, it.b) }
+private fun scalePreviewColors(palette: SpectrogramPalette): List<Color> {
+    if (palette == SpectrogramPalette.SPEK) {
+        return (20 downTo 0).map { i -> Color(spekColor(i / 20f)) }
+    }
+    return stopsForPalette(palette).reversed().map { Color(it.r, it.g, it.b) }
+}
+
+// Exact Spek (src/spek-palette.cc) PALETTE_SPECTRUM dBFS color formula
+private fun spekColor(t: Float): Int {
+    val level = t.coerceIn(0f, 1f) * 0.6625f
+    val r: Float
+    val g: Float
+    val b: Float
+    when {
+        level < 0.15f -> {
+            r = (0.15f - level) / (0.15f + 0.075f)
+            g = 0f
+            b = 1f
+        }
+        level < 0.275f -> {
+            r = 0f
+            g = (level - 0.15f) / (0.275f - 0.15f)
+            b = 1f
+        }
+        level < 0.325f -> {
+            r = 0f
+            g = 1f
+            b = (0.325f - level) / (0.325f - 0.275f)
+        }
+        level < 0.5f -> {
+            r = (level - 0.325f) / (0.5f - 0.325f)
+            g = 1f
+            b = 0f
+        }
+        level < 0.6625f -> {
+            r = 1f
+            g = (0.6625f - level) / (0.6625f - 0.5f)
+            b = 0f
+        }
+        else -> {
+            r = 1f
+            g = 0f
+            b = 0f
+        }
+    }
+    var cf = 1f
+    if (level < 0.1f) {
+        cf = level / 0.1f
+    }
+    val ri = (r * cf * 255f).toInt().coerceIn(0, 255)
+    val gi = (g * cf * 255f).toInt().coerceIn(0, 255)
+    val bi = (b * cf * 255f).toInt().coerceIn(0, 255)
+    return (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+}
 
 private fun buildSpectrogramBitmap(
     cols: Int,
@@ -607,7 +661,11 @@ private fun buildSpectrogramBitmap(
             val db = magnitudesDb[x * bins + b]
             val norm = ((db - dbFloor) / range).coerceIn(0f, 1f)
             val y = bins - 1 - b
-            pixels[y * cols + x] = interpolateStops(norm, stops)
+            pixels[y * cols + x] = if (palette == SpectrogramPalette.SPEK) {
+                spekColor(norm)
+            } else {
+                interpolateStops(norm, stops)
+            }
         }
     }
 

@@ -59,11 +59,37 @@ struct SpectrogramData {
     std::vector<float> peakSpectrumDb;
 };
 
+struct LoudnessStats {
+    float integratedLufs = -70.0f;
+    float maxShortTermLufs = -70.0f;
+    float loudnessRangeLu = 0.0f;
+    float truePeakDbtp = -120.0f;
+    float samplePeakDbfs = -120.0f;
+    float rmsDbfs = -120.0f;
+    float crestFactorDb = 0.0f;
+    int32_t drScore = 0;
+    int32_t clippedSamples = 0;
+};
+
+struct StereoStats {
+    float correlation = 1.0f;       // -1.0 .. +1.0
+    float minCorrelation = 1.0f;
+    float midSideRatioDb = 0.0f;    // M/S ratio in dB
+    float balanceDb = 0.0f;         // L vs R level difference in dB
+    bool isFakeStereo = false;      // Dual-mono inside stereo container
+    bool isPhaseInverted = false;
+    std::string statusLabel;
+    // Interleaved (mid, side) coordinates in [-1, 1] for vectorscope plotting
+    std::vector<float> vectorscopePoints;
+};
+
 struct AnalysisReport {
     AudioMetadata metadata;
     BitDepthStats bitDepth;
     CutoffAnalysis cutoff;
     SpectrogramData spectrogram;
+    LoudnessStats loudness;
+    StereoStats stereo;
 };
 
 } // namespace qaudio
