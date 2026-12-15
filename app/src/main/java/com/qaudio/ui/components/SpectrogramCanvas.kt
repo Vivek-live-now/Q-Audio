@@ -1,11 +1,16 @@
 package com.qaudio.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -21,11 +26,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,8 +44,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -62,6 +73,33 @@ private data class CrosshairInfo(
     val db: Float
 )
 
+private data class ColorStop(val t: Float, val r: Int, val g: Int, val b: Int)
+
+private val ASPECT_BLUE_STOPS = listOf(
+    ColorStop(0.00f, 0, 0, 0),
+    ColorStop(0.17f, 58, 0, 128),
+    ColorStop(0.33f, 0, 32, 255),
+    ColorStop(0.50f, 0, 229, 255),
+    ColorStop(0.67f, 0, 255, 64),
+    ColorStop(0.83f, 255, 255, 0),
+    ColorStop(1.00f, 255, 0, 0)
+)
+
+private val INFERNO_STOPS = listOf(
+    ColorStop(0.00f, 0, 0, 0),
+    ColorStop(0.25f, 75, 12, 107),
+    ColorStop(0.55f, 210, 57, 67),
+    ColorStop(0.82f, 252, 155, 42),
+    ColorStop(1.00f, 255, 245, 208)
+)
+
+private val LAB_CYAN_STOPS = listOf(
+    ColorStop(0.00f, 0, 0, 0),
+    ColorStop(0.35f, 0, 79, 88),
+    ColorStop(0.72f, 77, 208, 225),
+    ColorStop(1.00f, 235, 245, 255)
+)
+
 @Composable
 fun SpectrogramCanvas(
     result: NativeAnalysisResult,
@@ -76,6 +114,23 @@ fun SpectrogramCanvas(
     var offsetX by remember { mutableFloatStateOf(0f) }
     var viewportWidthPx by remember { mutableFloatStateOf(1f) }
     var crosshair by remember { mutableStateOf<CrosshairInfo?>(null) }
+    var touchPing by remember { mutableIntStateOf(0) }
+    var controlsVisible by remember { mutableStateOf(false) }
+
+    LaunchedEffect(touchPing, zoom) {
+        if (touchPing > 0 || zoom > 1.05f) {
+            controlsVisible = true
+            delay(2500L)
+            controlsVisible = false
+        } else {
+            controlsVisible = false
+        }
+    }
+
+    val haptic = LocalHapticFeedback.current
+    val currentZoom by rememberUpdatedState(zoom)
+    val currentOffsetX by rememberUpdatedState(offsetX)
+    val currentOnSeek by rememberUpdatedState(onSeekFraction)
 
     val bitmap: ImageBitmap? = remember(
         result.timeColumns,
@@ -110,8 +165,8 @@ fun SpectrogramCanvas(
         if (width <= 0 || height <= 0 || result.maxFreqHz <= 0f) return
         val clampedX = pos.x.coerceIn(0f, width.toFloat())
         val clampedY = pos.y.coerceIn(0f, height.toFloat())
-        val totalW = width * zoom
-        val timeFrac = ((clampedX - offsetX) / totalW).coerceIn(0f, 1f)
+        val totalW = width * currentZoom
+        val timeFrac = ((clampedX - currentOffsetX) / totalW).coerceIn(0f, 1f)
         val freqFrac = (1f - clampedY / height).coerceIn(0f, 1f)
 
         val col = (timeFrac * (result.timeColumns - 1)).roundToInt()
@@ -128,7 +183,7 @@ fun SpectrogramCanvas(
             freqHz = freqFrac * result.maxFreqHz,
             db = db
         )
-        onSeekFraction?.invoke(timeFrac)
+        currentOnSeek?.invoke(timeFrac)
     }
 
     Column(
@@ -173,44 +228,99 @@ fun SpectrogramCanvas(
                 }
             }
 
-            // Main Spectrogram Viewport
+            // Main Spectrogram Viewport with unified non-conflicting gesture detector
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxHeight()
                     .background(Color.Black)
-                    .pointerInput(result, zoom, offsetX) {
-                        detectTapGestures(
-                            onDoubleTap = { tapOffset ->
-                                if (size.width > 0) {
-                                    val totalW = size.width * zoom
-                                    val frac = ((tapOffset.x - offsetX) / totalW).coerceIn(0f, 1f)
-                                    onSeekFraction?.invoke(frac)
+                    .pointerInput(result) {
+                        var lastTapTime = 0L
+                        var lastTapPos = Offset.Zero
+                        val touchSlop = viewConfiguration.touchSlop
+                        val longPressMs = 300L
+                        val doubleTapMs = viewConfiguration.doubleTapTimeoutMillis
+
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            touchPing++
+                            var mode = 0 // 0=pending, 1=scrub, 2=transform
+                            var currentPos = down.position
+
+                            val waitResult = withTimeoutOrNull(longPressMs) {
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    if (pressedCount >= 2) {
+                                        mode = 2
+                                        return@withTimeoutOrNull "transform"
+                                    }
+                                    val ch = event.changes.firstOrNull { it.id == down.id }
+                                        ?: event.changes.firstOrNull()
+                                    if (ch == null || !ch.pressed) {
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastTapTime <= doubleTapMs &&
+                                            (currentPos - lastTapPos).getDistance() <= touchSlop * 4f
+                                        ) {
+                                            if (size.width > 0) {
+                                                val totalW = size.width * currentZoom
+                                                val frac = ((currentPos.x - currentOffsetX) / totalW)
+                                                    .coerceIn(0f, 1f)
+                                                currentOnSeek?.invoke(frac)
+                                            }
+                                            lastTapTime = 0L
+                                        } else {
+                                            lastTapTime = now
+                                            lastTapPos = currentPos
+                                        }
+                                        return@withTimeoutOrNull "up"
+                                    }
+                                    currentPos = ch.position
+                                    if ((currentPos - down.position).getDistance() > touchSlop) {
+                                        if (currentZoom > 1.01f) {
+                                            mode = 2
+                                            return@withTimeoutOrNull "transform"
+                                        }
+                                        return@withTimeoutOrNull "scroll"
+                                    }
                                 }
                             }
-                        )
-                    }
-                    .pointerInput(result, zoom, offsetX) {
-                        detectDragGesturesAfterLongPress(
-                            onDragStart = { start ->
-                                updateCrosshair(start, size.width, size.height)
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                updateCrosshair(change.position, size.width, size.height)
-                            },
-                            onDragEnd = { crosshair = null },
-                            onDragCancel = { crosshair = null }
-                        )
-                    }
-                    .pointerInput(Unit) {
-                        detectTransformGestures { centroid, pan, gestureZoom, _ ->
-                            val oldZoom = zoom
-                            val newZoom = (oldZoom * gestureZoom).coerceIn(1f, 10f)
-                            val zoomChange = newZoom / oldZoom
-                            val newOffset = (offsetX - centroid.x) * zoomChange + centroid.x + pan.x
-                            zoom = newZoom
-                            offsetX = newOffset.coerceIn(-(size.width * (newZoom - 1f)), 0f)
+
+                            if (waitResult == null) {
+                                // Long-press timeout reached: enter crosshair scrub mode
+                                mode = 1
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                updateCrosshair(currentPos, size.width, size.height)
+
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val active = event.changes.firstOrNull { it.pressed } ?: break
+                                    active.consume()
+                                    updateCrosshair(active.position, size.width, size.height)
+                                }
+                                crosshair = null
+                            } else if (mode == 2) {
+                                // Pinch-to-zoom & pan mode
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    if (event.changes.none { it.pressed }) break
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val centroid = event.calculateCentroid(useCurrent = false)
+                                    val oldZoom = currentZoom
+                                    val newZoom = (oldZoom * zoomChange).coerceIn(1f, 10f)
+                                    val ratio = newZoom / oldZoom
+                                    val anchorX = if (centroid == Offset.Unspecified) {
+                                        size.width * 0.5f
+                                    } else {
+                                        centroid.x
+                                    }
+                                    val newOffset = (currentOffsetX - anchorX) * ratio + anchorX + panChange.x
+                                    zoom = newZoom
+                                    offsetX = newOffset.coerceIn(-(size.width * (newZoom - 1f)), 0f)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
                         }
                     }
             ) {
@@ -306,8 +416,15 @@ fun SpectrogramCanvas(
                     )
                 }
 
-                // 1x Zoom Reset Pill
-                if (zoom > 1.05f) {
+                // 1x Zoom Reset Pill (auto-hides after 2.5s, reappears on touch)
+                AnimatedVisibility(
+                    visible = zoom > 1.05f && controlsVisible,
+                    enter = fadeIn(),
+                    exit = fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(8.dp)
+                ) {
                     Text(
                         text = String.format(Locale.US, "%.1f× Reset", zoom),
                         color = QAudioColors.LabCyan,
@@ -315,8 +432,6 @@ fun SpectrogramCanvas(
                         fontFamily = FontFamily.Monospace,
                         fontWeight = FontWeight.SemiBold,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(Color.Black.copy(alpha = 0.78f))
                             .clickable {
@@ -412,30 +527,14 @@ private fun buildFrequencyTicks(maxFreqHz: Float): List<Float> {
     return ticks
 }
 
-private fun scalePreviewColors(palette: SpectrogramPalette): List<Color> = when (palette) {
-    SpectrogramPalette.ASPECT_BLUE -> listOf(
-        Color(0xFFFF1700),
-        Color(0xFFFFFF00),
-        Color(0xFF00FF44),
-        Color(0xFF00E5FF),
-        Color(0xFF0020FF),
-        Color(0xFF3A0078),
-        Color(0xFF000000)
-    )
-    SpectrogramPalette.INFERNO -> listOf(
-        Color(0xFFFFF5D0),
-        Color(0xFFFC9B2A),
-        Color(0xFFD23943),
-        Color(0xFF4B0C6B),
-        Color(0xFF000000)
-    )
-    SpectrogramPalette.LAB_CYAN -> listOf(
-        Color(0xFFEBF5FF),
-        Color(0xFF4DD0E1),
-        Color(0xFF004F58),
-        Color(0xFF000000)
-    )
+private fun stopsForPalette(palette: SpectrogramPalette): List<ColorStop> = when (palette) {
+    SpectrogramPalette.ASPECT_BLUE -> ASPECT_BLUE_STOPS
+    SpectrogramPalette.INFERNO -> INFERNO_STOPS
+    SpectrogramPalette.LAB_CYAN -> LAB_CYAN_STOPS
 }
+
+private fun scalePreviewColors(palette: SpectrogramPalette): List<Color> =
+    stopsForPalette(palette).reversed().map { Color(it.r, it.g, it.b) }
 
 private fun buildSpectrogramBitmap(
     cols: Int,
@@ -447,13 +546,14 @@ private fun buildSpectrogramBitmap(
     if (cols <= 0 || bins <= 0 || magnitudesDb.size < cols * bins) return null
     val pixels = IntArray(cols * bins)
     val range = (0f - dbFloor).coerceAtLeast(10f)
+    val stops = stopsForPalette(palette)
 
     for (x in 0 until cols) {
         for (b in 0 until bins) {
             val db = magnitudesDb[x * bins + b]
             val norm = ((db - dbFloor) / range).coerceIn(0f, 1f)
             val y = bins - 1 - b
-            pixels[y * cols + x] = mapColor(norm, palette)
+            pixels[y * cols + x] = interpolateStops(norm, stops)
         }
     }
 
@@ -466,84 +566,20 @@ private fun buildSpectrogramBitmap(
     return bmp.asImageBitmap()
 }
 
-private fun mapColor(t: Float, palette: SpectrogramPalette): Int {
-    val r: Int
-    val g: Int
-    val b: Int
-    when (palette) {
-        SpectrogramPalette.ASPECT_BLUE -> {
-            when {
-                t < 0.14f -> {
-                    val u = t / 0.14f
-                    r = (u * 58f).toInt()
-                    g = 0
-                    b = (u * 120f).toInt()
-                }
-                t < 0.30f -> {
-                    val u = (t - 0.14f) / 0.16f
-                    r = (58f * (1f - u)).toInt()
-                    g = (u * 24f).toInt()
-                    b = (120f + u * 135f).toInt()
-                }
-                t < 0.48f -> {
-                    val u = (t - 0.30f) / 0.18f
-                    r = 0
-                    g = (24f + u * 216f).toInt()
-                    b = 255
-                }
-                t < 0.65f -> {
-                    val u = (t - 0.48f) / 0.17f
-                    r = 0
-                    g = (240f + u * 15f).toInt().coerceIn(0, 255)
-                    b = (255f * (1f - u)).toInt()
-                }
-                t < 0.82f -> {
-                    val u = (t - 0.65f) / 0.17f
-                    r = (u * 255f).toInt()
-                    g = 255
-                    b = 0
-                }
-                else -> {
-                    val u = (t - 0.82f) / 0.18f
-                    r = 255
-                    g = (255f * (1f - u * 0.9f)).toInt()
-                    b = 0
-                }
-            }
-        }
-        SpectrogramPalette.LAB_CYAN -> {
-            r = (t * t * 235f).toInt().coerceIn(0, 255)
-            g = (t * 225f).toInt().coerceIn(0, 255)
-            b = (15f + t * 240f).toInt().coerceIn(0, 255)
-        }
-        SpectrogramPalette.INFERNO -> {
-            when {
-                t < 0.25f -> {
-                    val u = t / 0.25f
-                    r = (u * 75f).toInt()
-                    g = (u * 12f).toInt()
-                    b = (12f + u * 95f).toInt()
-                }
-                t < 0.55f -> {
-                    val u = (t - 0.25f) / 0.30f
-                    r = (75f + u * 135f).toInt()
-                    g = (12f + u * 45f).toInt()
-                    b = (107f - u * 40f).toInt()
-                }
-                t < 0.82f -> {
-                    val u = (t - 0.55f) / 0.27f
-                    r = (210f + u * 42f).toInt()
-                    g = (57f + u * 130f).toInt()
-                    b = (67f - u * 50f).toInt()
-                }
-                else -> {
-                    val u = (t - 0.82f) / 0.18f
-                    r = 255
-                    g = (187f + u * 68f).toInt().coerceIn(0, 255)
-                    b = (17f + u * 210f).toInt().coerceIn(0, 255)
-                }
-            }
+private fun interpolateStops(t: Float, stops: List<ColorStop>): Int {
+    val clamped = t.coerceIn(0f, 1f)
+    for (i in 0 until stops.lastIndex) {
+        val a = stops[i]
+        val b = stops[i + 1]
+        if (clamped <= b.t) {
+            val span = (b.t - a.t).coerceAtLeast(1e-5f)
+            val u = (clamped - a.t) / span
+            val r = (a.r + (b.r - a.r) * u).toInt().coerceIn(0, 255)
+            val g = (a.g + (b.g - a.g) * u).toInt().coerceIn(0, 255)
+            val bl = (a.b + (b.b - a.b) * u).toInt().coerceIn(0, 255)
+            return (0xFF shl 24) or (r shl 16) or (g shl 8) or bl
         }
     }
-    return (0xFF shl 24) or (r.coerceIn(0, 255) shl 16) or (g.coerceIn(0, 255) shl 8) or b.coerceIn(0, 255)
+    val last = stops.last()
+    return (0xFF shl 24) or (last.r shl 16) or (last.g shl 8) or last.b
 }

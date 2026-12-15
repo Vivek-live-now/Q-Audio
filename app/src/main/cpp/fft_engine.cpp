@@ -111,15 +111,15 @@ void FftEngine::processFrame(const float* frameSamples) {
 
     fftRadix2(buf);
 
-    std::vector<float> frameDb(numBins);
+    std::vector<float> frameMag(numBins);
     for (int32_t b = 0; b < numBins; ++b) {
         float mag = std::abs(buf[b]) * scale;
         if (b == 0 || b == fftSize_ / 2) {
             mag *= 0.5f;
         }
+        frameMag[b] = mag;
         float db = (mag > 1e-6f) ? (20.0f * std::log10(mag)) : kMinDb;
         db = std::clamp(db, kMinDb, 0.0f);
-        frameDb[b] = db;
         streamMeanLinear_[b] += static_cast<double>(mag);
         if (db > streamPeakDb_[b]) {
             streamPeakDb_[b] = db;
@@ -131,11 +131,16 @@ void FftEngine::processFrame(const float* frameSamples) {
     for (int32_t ob = 0; ob < streamOutBins_; ++ob) {
         int32_t bStart = (ob * numBins) / streamOutBins_;
         int32_t bEnd = std::max(bStart + 1, ((ob + 1) * numBins) / streamOutBins_);
-        float peak = kMinDb;
+        double powerSum = 0.0;
+        int32_t count = 0;
         for (int32_t b = bStart; b < bEnd && b < numBins; ++b) {
-            if (frameDb[b] > peak) peak = frameDb[b];
+            double m = static_cast<double>(frameMag[b]);
+            powerSum += m * m;
+            count++;
         }
-        streamColsDb_[baseIdx + ob] = peak;
+        float rms = (count > 0) ? static_cast<float>(std::sqrt(powerSum / count)) : 0.0f;
+        float db = (rms > 1e-6f) ? (20.0f * std::log10(rms)) : kMinDb;
+        streamColsDb_[baseIdx + ob] = std::clamp(db, kMinDb, 0.0f);
     }
     streamColCount_++;
 }
@@ -192,12 +197,14 @@ SpectrogramData FftEngine::finishStream() {
             int32_t srcStart = (c * streamColCount_) / streamTargetCols_;
             int32_t srcEnd = std::max(srcStart + 1, ((c + 1) * streamColCount_) / streamTargetCols_);
             for (int32_t ob = 0; ob < streamOutBins_; ++ob) {
-                float peak = kMinDb;
+                double sum = 0.0;
+                int32_t count = 0;
                 for (int32_t sc = srcStart; sc < srcEnd && sc < streamColCount_; ++sc) {
-                    float v = streamColsDb_[static_cast<size_t>(sc) * streamOutBins_ + ob];
-                    if (v > peak) peak = v;
+                    sum += static_cast<double>(streamColsDb_[static_cast<size_t>(sc) * streamOutBins_ + ob]);
+                    count++;
                 }
-                result.magnitudesDb[static_cast<size_t>(c) * streamOutBins_ + ob] = peak;
+                result.magnitudesDb[static_cast<size_t>(c) * streamOutBins_ + ob] =
+                    (count > 0) ? static_cast<float>(sum / count) : kMinDb;
             }
         }
     } else {
