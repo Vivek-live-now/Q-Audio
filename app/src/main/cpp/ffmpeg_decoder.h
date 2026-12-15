@@ -1,23 +1,28 @@
 #pragma once
 
 #include "dsp_types.h"
+#include "fft_engine.h"
 #include <cstdint>
 #include <string>
 #include <vector>
 
 namespace qaudio {
 
-struct DecodedAudio {
+struct DecodedAnalysisInput {
     AudioMetadata metadata;
-    std::vector<float> monoFloat;
+    SpectrogramData spectrogram;
     std::vector<int32_t> rawIntSamples;
     std::string error;
 };
 
 class FfmpegDecoder {
 public:
-    // Decodes from an open POSIX file descriptor (duplicates fd internally).
-    DecodedAudio decodeFromFd(int fd, double maxSeconds = 90.0) const;
+    // Streams the entire track from an open POSIX fd directly into FftEngine.
+    DecodedAnalysisInput decodeAndAnalyzeFromFd(
+        int fd,
+        int32_t fftSize,
+        WindowType windowType
+    ) const;
 };
 
 } // namespace qaudio

@@ -4,11 +4,20 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,20 +28,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.NativeAnalysisResult
-import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
 enum class SpectrogramPalette {
+    ASPECT_BLUE,
     INFERNO,
     LAB_CYAN
 }
@@ -40,8 +52,10 @@ enum class SpectrogramPalette {
 @Composable
 fun SpectrogramCanvas(
     result: NativeAnalysisResult,
-    dbFloor: Float = -110f,
-    palette: SpectrogramPalette = SpectrogramPalette.INFERNO,
+    dbFloor: Float = -120f,
+    palette: SpectrogramPalette = SpectrogramPalette.ASPECT_BLUE,
+    isFullScreen: Boolean = false,
+    onToggleFullScreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
@@ -63,73 +77,206 @@ fun SpectrogramCanvas(
         )
     }
 
-    Box(
-        modifier = modifier
+    val containerMod = if (isFullScreen) {
+        modifier.fillMaxSize()
+    } else {
+        modifier
             .fillMaxWidth()
-            .height(280.dp)
+            .height(420.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(QAudioColors.ViewportBlack)
-            .pointerInput(Unit) {
-                detectTransformGestures { _, pan, gestureZoom, _ ->
-                    zoom = (zoom * gestureZoom).coerceIn(1f, 6f)
-                    offsetX = (offsetX + pan.x).coerceIn(-(size.width * (zoom - 1f)), 0f)
+    }
+
+    Column(
+        modifier = containerMod
+            .background(Color.Black)
+            .padding(top = 4.dp, bottom = 4.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+        ) {
+            // Left Frequency Axis (Hz)
+            Column(
+                modifier = Modifier
+                    .width(42.dp)
+                    .fillMaxHeight()
+                    .padding(end = 4.dp),
+                horizontalAlignment = Alignment.End
+            ) {
+                val ticks = 8
+                for (i in 0..ticks) {
+                    val freq = result.maxFreqHz * (1f - i.toFloat() / ticks)
+                    val label = if (freq >= 1000f) {
+                        String.format(Locale.US, "%.0fk", freq / 1000f)
+                    } else {
+                        String.format(Locale.US, "%.0f", freq)
+                    }
+                    Text(
+                        text = label,
+                        color = QAudioColors.TextSecondary,
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    if (i < ticks) {
+                        androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
             }
-    ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            bitmap?.let { img ->
-                val dstW = (size.width * zoom).roundToInt()
-                drawImage(
-                    image = img,
-                    dstOffset = IntOffset(offsetX.roundToInt(), 0),
-                    dstSize = IntSize(dstW, size.height.roundToInt())
-                )
+
+            // Main Spectrogram Viewport
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight()
+                    .background(Color.Black)
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, gestureZoom, _ ->
+                            zoom = (zoom * gestureZoom).coerceIn(1f, 8f)
+                            offsetX = (offsetX + pan.x).coerceIn(-(size.width * (zoom - 1f)), 0f)
+                        }
+                    }
+            ) {
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    bitmap?.let { img ->
+                        val dstW = (size.width * zoom).roundToInt()
+                        drawImage(
+                            image = img,
+                            dstOffset = IntOffset(offsetX.roundToInt(), 0),
+                            dstSize = IntSize(dstW, size.height.roundToInt())
+                        )
+                    }
+
+                    // Subtle frequency gridlines
+                    val steps = 8
+                    for (i in 1 until steps) {
+                        val y = size.height * (i.toFloat() / steps)
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.08f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1f
+                        )
+                    }
+
+                    // Cutoff indicator line
+                    if (result.maxFreqHz > 0f && result.detectedCutoffHz > 0f) {
+                        val ratio = (result.detectedCutoffHz / result.maxFreqHz).coerceIn(0f, 1f)
+                        val cutoffY = size.height * (1f - ratio)
+                        drawLine(
+                            color = QAudioColors.LabCyan.copy(alpha = 0.75f),
+                            start = Offset(0f, cutoffY),
+                            end = Offset(size.width, cutoffY),
+                            strokeWidth = 1.5f
+                        )
+                    }
+                }
+
+                if (onToggleFullScreen != null) {
+                    IconButton(
+                        onClick = onToggleFullScreen,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .background(Color.Black.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                    ) {
+                        Icon(
+                            imageVector = if (isFullScreen) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
+                            contentDescription = if (isFullScreen) "Exit Fullscreen" else "Fullscreen",
+                            tint = Color.White
+                        )
+                    }
+                }
             }
 
-            // Horizontal frequency gridlines (4 divisions)
-            val steps = 4
-            for (i in 1 until steps) {
-                val y = size.height * (i.toFloat() / steps)
-                drawLine(
-                    color = QAudioColors.GridLine.copy(alpha = 0.65f),
-                    start = Offset(0f, y),
-                    end = Offset(size.width, y),
-                    strokeWidth = 1f
+            // Right dB Color Scale Bar
+            Row(
+                modifier = Modifier
+                    .width(42.dp)
+                    .fillMaxHeight()
+                    .padding(start = 4.dp, end = 2.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .width(10.dp)
+                        .fillMaxHeight()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = scalePreviewColors(palette)
+                            )
+                        )
                 )
-            }
-
-            // Cutoff marker line
-            if (result.maxFreqHz > 0f && result.detectedCutoffHz > 0f) {
-                val ratio = (result.detectedCutoffHz / result.maxFreqHz).coerceIn(0f, 1f)
-                val cutoffY = size.height * (1f - ratio)
-                drawLine(
-                    color = QAudioColors.LabCyan.copy(alpha = 0.85f),
-                    start = Offset(0f, cutoffY),
-                    end = Offset(size.width, cutoffY),
-                    strokeWidth = 2f
-                )
+                Column(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .padding(start = 3.dp)
+                ) {
+                    val dbSteps = 6
+                    val floorInt = dbFloor.roundToInt()
+                    for (i in 0..dbSteps) {
+                        val dbVal = (floorInt * i) / dbSteps
+                        Text(
+                            text = "$dbVal",
+                            color = QAudioColors.TextSecondary,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        if (i < dbSteps) {
+                            androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
             }
         }
 
-        // Nyquist label
-        Text(
-            text = String.format(Locale.US, "%.1f kHz", result.maxFreqHz / 1000f),
-            style = MonoReadoutStyle,
-            color = QAudioColors.TextSecondary,
+        // Bottom Time Axis (0:00 .. duration)
+        Row(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(8.dp)
-        )
-
-        Text(
-            text = String.format(Locale.US, "Cutoff %.1f kHz", result.detectedCutoffHz / 1000f),
-            style = MonoReadoutStyle,
-            color = QAudioColors.LabCyan,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(8.dp)
-        )
+                .fillMaxWidth()
+                .padding(start = 42.dp, end = 42.dp, top = 2.dp)
+        ) {
+            val totalSec = result.durationSeconds.coerceAtLeast(0.0)
+            val timeTicks = 4
+            for (i in 0..timeTicks) {
+                val sec = ((totalSec * i) / timeTicks).roundToInt()
+                val label = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
+                Text(
+                    text = label,
+                    color = QAudioColors.TextSecondary,
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+                if (i < timeTicks) {
+                    androidx.compose.foundation.layout.Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
     }
+}
+
+private fun scalePreviewColors(palette: SpectrogramPalette): List<Color> = when (palette) {
+    SpectrogramPalette.ASPECT_BLUE -> listOf(
+        Color(0xFFFF1700),
+        Color(0xFFFFFF00),
+        Color(0xFF00FF44),
+        Color(0xFF00E5FF),
+        Color(0xFF0020FF),
+        Color(0xFF3A0078),
+        Color(0xFF000000)
+    )
+    SpectrogramPalette.INFERNO -> listOf(
+        Color(0xFFFFF5D0),
+        Color(0xFFFC9B2A),
+        Color(0xFFD23943),
+        Color(0xFF4B0C6B),
+        Color(0xFF000000)
+    )
+    SpectrogramPalette.LAB_CYAN -> listOf(
+        Color(0xFFEBF5FF),
+        Color(0xFF4DD0E1),
+        Color(0xFF004F58),
+        Color(0xFF000000)
+    )
 }
 
 private fun buildSpectrogramBitmap(
@@ -147,7 +294,7 @@ private fun buildSpectrogramBitmap(
         for (b in 0 until bins) {
             val db = magnitudesDb[x * bins + b]
             val norm = ((db - dbFloor) / range).coerceIn(0f, 1f)
-            val y = bins - 1 - b // Flip so high frequencies are at the top
+            val y = bins - 1 - b
             pixels[y * cols + x] = mapColor(norm, palette)
         }
     }
@@ -165,38 +312,81 @@ private fun mapColor(t: Float, palette: SpectrogramPalette): Int {
     val r: Int
     val g: Int
     val b: Int
-    if (palette == SpectrogramPalette.LAB_CYAN) {
-        r = (t * t * 235f).toInt().coerceIn(0, 255)
-        g = (t * 225f).toInt().coerceIn(0, 255)
-        b = (15f + t * 240f).toInt().coerceIn(0, 255)
-    } else {
-        // Perceptual Inferno-inspired ramp
-        when {
-            t < 0.25f -> {
-                val u = t / 0.25f
-                r = (u * 75f).toInt()
-                g = (u * 12f).toInt()
-                b = (12f + u * 95f).toInt()
+    when (palette) {
+        SpectrogramPalette.ASPECT_BLUE -> {
+            // Black -> Indigo -> Royal Blue -> Cyan -> Green -> Yellow -> Red
+            when {
+                t < 0.14f -> {
+                    val u = t / 0.14f
+                    r = (u * 58f).toInt()
+                    g = 0
+                    b = (u * 120f).toInt()
+                }
+                t < 0.30f -> {
+                    val u = (t - 0.14f) / 0.16f
+                    r = (58f * (1f - u)).toInt()
+                    g = (u * 24f).toInt()
+                    b = (120f + u * 135f).toInt()
+                }
+                t < 0.48f -> {
+                    val u = (t - 0.30f) / 0.18f
+                    r = 0
+                    g = (24f + u * 216f).toInt()
+                    b = 255
+                }
+                t < 0.65f -> {
+                    val u = (t - 0.48f) / 0.17f
+                    r = 0
+                    g = (240f + u * 15f).toInt().coerceIn(0, 255)
+                    b = (255f * (1f - u)).toInt()
+                }
+                t < 0.82f -> {
+                    val u = (t - 0.65f) / 0.17f
+                    r = (u * 255f).toInt()
+                    g = 255
+                    b = 0
+                }
+                else -> {
+                    val u = (t - 0.82f) / 0.18f
+                    r = 255
+                    g = (255f * (1f - u * 0.9f)).toInt()
+                    b = 0
+                }
             }
-            t < 0.55f -> {
-                val u = (t - 0.25f) / 0.30f
-                r = (75f + u * 135f).toInt()
-                g = (12f + u * 45f).toInt()
-                b = (107f - u * 40f).toInt()
-            }
-            t < 0.82f -> {
-                val u = (t - 0.55f) / 0.27f
-                r = (210f + u * 42f).toInt()
-                g = (57f + u * 130f).toInt()
-                b = (67f - u * 50f).toInt()
-            }
-            else -> {
-                val u = (t - 0.82f) / 0.18f
-                r = 255
-                g = (187f + u * 68f).toInt().coerceIn(0, 255)
-                b = (17f + u * 210f).toInt().coerceIn(0, 255)
+        }
+        SpectrogramPalette.LAB_CYAN -> {
+            r = (t * t * 235f).toInt().coerceIn(0, 255)
+            g = (t * 225f).toInt().coerceIn(0, 255)
+            b = (15f + t * 240f).toInt().coerceIn(0, 255)
+        }
+        SpectrogramPalette.INFERNO -> {
+            when {
+                t < 0.25f -> {
+                    val u = t / 0.25f
+                    r = (u * 75f).toInt()
+                    g = (u * 12f).toInt()
+                    b = (12f + u * 95f).toInt()
+                }
+                t < 0.55f -> {
+                    val u = (t - 0.25f) / 0.30f
+                    r = (75f + u * 135f).toInt()
+                    g = (12f + u * 45f).toInt()
+                    b = (107f - u * 40f).toInt()
+                }
+                t < 0.82f -> {
+                    val u = (t - 0.55f) / 0.27f
+                    r = (210f + u * 42f).toInt()
+                    g = (57f + u * 130f).toInt()
+                    b = (67f - u * 50f).toInt()
+                }
+                else -> {
+                    val u = (t - 0.82f) / 0.18f
+                    r = 255
+                    g = (187f + u * 68f).toInt().coerceIn(0, 255)
+                    b = (17f + u * 210f).toInt().coerceIn(0, 255)
+                }
             }
         }
     }
-    return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    return (0xFF shl 24) or (r.coerceIn(0, 255) shl 16) or (g.coerceIn(0, 255) shl 8) or b.coerceIn(0, 255)
 }

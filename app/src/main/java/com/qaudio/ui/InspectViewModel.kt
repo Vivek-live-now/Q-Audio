@@ -24,8 +24,8 @@ sealed interface InspectUiState {
 data class LabSettings(
     val fftSize: Int = 8192,
     val windowType: Int = 0, // 0 = Hann, 1 = Blackman-Harris
-    val dbFloor: Float = -110f,
-    val palette: SpectrogramPalette = SpectrogramPalette.INFERNO
+    val dbFloor: Float = -120f,
+    val palette: SpectrogramPalette = SpectrogramPalette.ASPECT_BLUE
 )
 
 class InspectViewModel : ViewModel() {

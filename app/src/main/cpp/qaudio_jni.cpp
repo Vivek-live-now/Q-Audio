@@ -15,8 +15,12 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
     jint fftSize,
     jint windowType
 ) {
+    qaudio::WindowType win = (windowType == 1)
+        ? qaudio::WindowType::BLACKMAN_HARRIS
+        : qaudio::WindowType::HANN;
+
     qaudio::FfmpegDecoder decoder;
-    qaudio::DecodedAudio decoded = decoder.decodeFromFd(fd, 90.0);
+    qaudio::DecodedAnalysisInput decoded = decoder.decodeAndAnalyzeFromFd(fd, fftSize, win);
 
     jclass resultCls = env->FindClass("com/qaudio/nativebridge/NativeAnalysisResult");
     jmethodID ctor = env->GetMethodID(
@@ -46,17 +50,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         );
     }
 
-    qaudio::WindowType win = (windowType == 1)
-        ? qaudio::WindowType::BLACKMAN_HARRIS
-        : qaudio::WindowType::HANN;
-
-    qaudio::FftEngine fft(fftSize, win);
-    qaudio::SpectrogramData spec = fft.computeSpectrogram(
-        decoded.monoFloat,
-        decoded.metadata.sampleRate,
-        320,
-        256
-    );
+    const qaudio::SpectrogramData& spec = decoded.spectrogram;
 
     qaudio::CutoffDetector cutoffDetector;
     qaudio::CutoffAnalysis cutoff = cutoffDetector.analyze(

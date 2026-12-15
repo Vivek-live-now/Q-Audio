@@ -123,8 +123,12 @@ int32_t readSampleAsRawInt(const AVFrame* frame, int ch, int i, int containerBit
 
 } // namespace
 
-DecodedAudio FfmpegDecoder::decodeFromFd(int fd, double maxSeconds) const {
-    DecodedAudio out;
+DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
+    int fd,
+    int32_t fftSize,
+    WindowType windowType
+) const {
+    DecodedAnalysisInput out;
     int dupFd = ::dup(fd);
     if (dupFd < 0) {
         out.error = "Failed to duplicate file descriptor.";
@@ -236,43 +240,54 @@ DecodedAudio FfmpegDecoder::decodeFromFd(int fd, double maxSeconds) const {
         out.metadata.encoderTag = stag->value ? stag->value : "";
     }
 
-    const size_t maxSamples = (codecCtx->sample_rate > 0)
-        ? static_cast<size_t>(codecCtx->sample_rate * maxSeconds)
-        : 48000 * 60;
+    FftEngine fft(fftSize, windowType);
+    fft.beginStream(
+        codecCtx->sample_rate,
+        out.metadata.durationSeconds,
+        540,
+        320
+    );
 
     pkt = av_packet_alloc();
     frame = av_frame_alloc();
+    std::vector<float> frameMono;
+    uint64_t totalSamples = 0;
 
     while (av_read_frame(fmtCtx, pkt) >= 0) {
         if (pkt->stream_index == streamIdx) {
             if (avcodec_send_packet(codecCtx, pkt) >= 0) {
                 while (avcodec_receive_frame(codecCtx, frame) >= 0) {
                     const int chCount = std::max(1, frame->ch_layout.nb_channels);
+                    frameMono.resize(frame->nb_samples);
                     for (int i = 0; i < frame->nb_samples; ++i) {
-                        if (out.monoFloat.size() >= maxSamples) break;
                         float mono = 0.0f;
                         for (int ch = 0; ch < chCount; ++ch) {
                             mono += readSampleAsFloat(frame, ch, i);
                         }
-                        out.monoFloat.push_back(mono / static_cast<float>(chCount));
+                        frameMono[i] = mono / static_cast<float>(chCount);
                         if (out.rawIntSamples.size() < 500000) {
                             out.rawIntSamples.push_back(
                                 readSampleAsRawInt(frame, 0, i, out.metadata.containerBits)
                             );
                         }
                     }
-                    if (out.monoFloat.size() >= maxSamples) break;
+                    totalSamples += static_cast<uint64_t>(frame->nb_samples);
+                    fft.pushStreamSamples(frameMono.data(), frameMono.size());
                 }
             }
         }
         av_packet_unref(pkt);
-        if (out.monoFloat.size() >= maxSamples) break;
     }
 
     cleanup();
-    if (out.monoFloat.empty()) {
+    if (totalSamples == 0) {
         out.error = "Decoded zero audio samples.";
+        return out;
     }
+    if (out.metadata.durationSeconds <= 0.0 && out.metadata.sampleRate > 0) {
+        out.metadata.durationSeconds = static_cast<double>(totalSamples) / out.metadata.sampleRate;
+    }
+    out.spectrogram = fft.finishStream();
     return out;
 }
 

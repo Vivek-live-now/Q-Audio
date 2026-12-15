@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <numeric>
 
 namespace qaudio {
 
@@ -13,7 +12,6 @@ constexpr float kMinDb = -120.0f;
 
 FftEngine::FftEngine(int32_t fftSize, WindowType windowType)
     : fftSize_(fftSize), windowType_(windowType) {
-    // Clamp to power of 2 >= 256
     int32_t n = 256;
     while (n < fftSize_ && n < 32768) {
         n <<= 1;
@@ -31,7 +29,6 @@ void FftEngine::buildWindow() {
         if (windowType_ == WindowType::HANN) {
             w = 0.5 * (1.0 - std::cos(phase));
         } else {
-            // 4-term Blackman-Harris
             w = 0.35875
                 - 0.48829 * std::cos(phase)
                 + 0.14128 * std::cos(2.0 * phase)
@@ -46,7 +43,6 @@ void FftEngine::buildWindow() {
 
 void FftEngine::fftRadix2(std::vector<std::complex<float>>& a) const {
     const int32_t n = static_cast<int32_t>(a.size());
-    // Bit-reversal permutation
     for (int32_t i = 1, j = 0; i < n; ++i) {
         int32_t bit = n >> 1;
         for (; j & bit; bit >>= 1) {
@@ -58,7 +54,6 @@ void FftEngine::fftRadix2(std::vector<std::complex<float>>& a) const {
         }
     }
 
-    // Cooley-Tukey iterative FFT
     for (int32_t len = 2; len <= n; len <<= 1) {
         float ang = -2.0f * kPi / static_cast<float>(len);
         std::complex<float> wlen(std::cos(ang), std::sin(ang));
@@ -73,6 +68,144 @@ void FftEngine::fftRadix2(std::vector<std::complex<float>>& a) const {
             }
         }
     }
+}
+
+void FftEngine::beginStream(
+    int32_t sampleRate,
+    double expectedDurationSeconds,
+    int32_t targetColumns,
+    int32_t targetFreqBins
+) {
+    streamSampleRate_ = sampleRate;
+    streamTargetCols_ = std::max(1, targetColumns);
+    const int32_t numBins = fftSize_ / 2 + 1;
+    streamOutBins_ = std::max(32, std::min(targetFreqBins, numBins));
+
+    if (expectedDurationSeconds > 0.0 && sampleRate > 0) {
+        double totalSamples = expectedDurationSeconds * static_cast<double>(sampleRate);
+        streamHopSamples_ = std::max<size_t>(
+            fftSize_ / 2,
+            static_cast<size_t>(totalSamples / static_cast<double>(streamTargetCols_))
+        );
+    } else {
+        streamHopSamples_ = std::max<size_t>(fftSize_ / 2, static_cast<size_t>(sampleRate / 2));
+    }
+
+    streamRing_.clear();
+    streamRing_.reserve(static_cast<size_t>(fftSize_) * 2);
+    streamColsDb_.clear();
+    streamMeanLinear_.assign(numBins, 0.0);
+    streamPeakDb_.assign(numBins, kMinDb);
+    streamColCount_ = 0;
+    streamSamplesSinceLastFft_ = 0;
+}
+
+void FftEngine::processFrame(const float* frameSamples) {
+    const int32_t numBins = fftSize_ / 2 + 1;
+    const float scale = 2.0f / (static_cast<float>(fftSize_) * coherentGain_);
+
+    std::vector<std::complex<float>> buf(fftSize_);
+    for (int32_t i = 0; i < fftSize_; ++i) {
+        buf[i] = std::complex<float>(frameSamples[i] * window_[i], 0.0f);
+    }
+
+    fftRadix2(buf);
+
+    std::vector<float> frameDb(numBins);
+    for (int32_t b = 0; b < numBins; ++b) {
+        float mag = std::abs(buf[b]) * scale;
+        if (b == 0 || b == fftSize_ / 2) {
+            mag *= 0.5f;
+        }
+        float db = (mag > 1e-6f) ? (20.0f * std::log10(mag)) : kMinDb;
+        db = std::clamp(db, kMinDb, 0.0f);
+        frameDb[b] = db;
+        streamMeanLinear_[b] += static_cast<double>(mag);
+        if (db > streamPeakDb_[b]) {
+            streamPeakDb_[b] = db;
+        }
+    }
+
+    size_t baseIdx = streamColsDb_.size();
+    streamColsDb_.resize(baseIdx + streamOutBins_, kMinDb);
+    for (int32_t ob = 0; ob < streamOutBins_; ++ob) {
+        int32_t bStart = (ob * numBins) / streamOutBins_;
+        int32_t bEnd = std::max(bStart + 1, ((ob + 1) * numBins) / streamOutBins_);
+        float peak = kMinDb;
+        for (int32_t b = bStart; b < bEnd && b < numBins; ++b) {
+            if (frameDb[b] > peak) peak = frameDb[b];
+        }
+        streamColsDb_[baseIdx + ob] = peak;
+    }
+    streamColCount_++;
+}
+
+void FftEngine::pushStreamSamples(const float* samples, size_t count) {
+    if (count == 0 || streamSampleRate_ <= 0) return;
+
+    streamRing_.insert(streamRing_.end(), samples, samples + count);
+
+    while (streamRing_.size() >= static_cast<size_t>(fftSize_)) {
+        if (streamSamplesSinceLastFft_ == 0 || streamSamplesSinceLastFft_ >= streamHopSamples_) {
+            processFrame(streamRing_.data());
+            streamSamplesSinceLastFft_ = 0;
+        }
+        size_t advance = std::min(streamHopSamples_, streamRing_.size() - fftSize_ + 1);
+        if (advance == 0) advance = 1;
+        streamRing_.erase(streamRing_.begin(), streamRing_.begin() + advance);
+        streamSamplesSinceLastFft_ += advance;
+        if (streamSamplesSinceLastFft_ >= streamHopSamples_) {
+            streamSamplesSinceLastFft_ = 0;
+        }
+    }
+}
+
+SpectrogramData FftEngine::finishStream() {
+    SpectrogramData result;
+    result.maxFreqHz = static_cast<float>(streamSampleRate_) * 0.5f;
+    const int32_t numBins = fftSize_ / 2 + 1;
+
+    if (streamColCount_ == 0 && !streamRing_.empty()) {
+        streamRing_.resize(fftSize_, 0.0f);
+        processFrame(streamRing_.data());
+    }
+
+    result.freqBins = streamOutBins_;
+    result.meanSpectrumDb.assign(numBins, kMinDb);
+    result.peakSpectrumDb = streamPeakDb_;
+
+    if (streamColCount_ == 0) {
+        return result;
+    }
+
+    for (int32_t b = 0; b < numBins; ++b) {
+        double avgMag = streamMeanLinear_[b] / streamColCount_;
+        float avgDb = (avgMag > 1e-6) ? static_cast<float>(20.0 * std::log10(avgMag)) : kMinDb;
+        result.meanSpectrumDb[b] = std::clamp(avgDb, kMinDb, 0.0f);
+    }
+
+    // If stream produced more columns than target, downsample time columns cleanly
+    if (streamColCount_ > streamTargetCols_) {
+        result.timeColumns = streamTargetCols_;
+        result.magnitudesDb.assign(static_cast<size_t>(streamTargetCols_) * streamOutBins_, kMinDb);
+        for (int32_t c = 0; c < streamTargetCols_; ++c) {
+            int32_t srcStart = (c * streamColCount_) / streamTargetCols_;
+            int32_t srcEnd = std::max(srcStart + 1, ((c + 1) * streamColCount_) / streamTargetCols_);
+            for (int32_t ob = 0; ob < streamOutBins_; ++ob) {
+                float peak = kMinDb;
+                for (int32_t sc = srcStart; sc < srcEnd && sc < streamColCount_; ++sc) {
+                    float v = streamColsDb_[static_cast<size_t>(sc) * streamOutBins_ + ob];
+                    if (v > peak) peak = v;
+                }
+                result.magnitudesDb[static_cast<size_t>(c) * streamOutBins_ + ob] = peak;
+            }
+        }
+    } else {
+        result.timeColumns = streamColCount_;
+        result.magnitudesDb = std::move(streamColsDb_);
+    }
+
+    return result;
 }
 
 SpectrogramData FftEngine::computeSpectrogram(
@@ -131,7 +264,6 @@ SpectrogramData FftEngine::computeSpectrogram(
             }
         }
 
-        // Downsample frequency bins into outBins using max-pooling to preserve narrow peaks/shelves
         for (int32_t ob = 0; ob < outBins; ++ob) {
             int32_t bStart = (ob * numBins) / outBins;
             int32_t bEnd = std::max(bStart + 1, ((ob + 1) * numBins) / outBins);

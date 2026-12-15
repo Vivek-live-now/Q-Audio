@@ -1,7 +1,9 @@
 package com.qaudio.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,10 +13,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Fullscreen
+import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -41,9 +46,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.qaudio.ui.InspectUiState
 import com.qaudio.ui.InspectViewModel
 import com.qaudio.ui.components.BitDepthView
@@ -52,7 +60,9 @@ import com.qaudio.ui.components.SpectrogramCanvas
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.components.SpectrumRtaView
 import com.qaudio.ui.components.VerdictCard
+import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,6 +73,11 @@ fun InspectScreen(viewModel: InspectViewModel) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showLabSheet by remember { mutableStateOf(false) }
+    var isFullScreen by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = isFullScreen) {
+        isFullScreen = false
+    }
 
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -72,126 +87,207 @@ fun InspectScreen(viewModel: InspectViewModel) {
         }
     }
 
-    Scaffold(
-        containerColor = QAudioColors.SurfaceGraphite,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = "Q-Audio",
-                        fontWeight = FontWeight.Bold,
-                        color = QAudioColors.TextPrimary
-                    )
-                },
-                actions = {
-                    IconButton(onClick = { showLabSheet = true }) {
-                        Icon(
-                            imageVector = Icons.Default.Tune,
-                            contentDescription = "Lab Settings",
-                            tint = QAudioColors.LabCyan
-                        )
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = QAudioColors.SurfaceGraphite
-                )
-            )
-        },
-        floatingActionButton = {
-            ExtendedFloatingActionButton(
-                onClick = { picker.launch(arrayOf("audio/*", "*/*")) },
-                icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
-                text = { Text("Analyze File") },
-                containerColor = QAudioColors.LabCyan,
-                contentColor = QAudioColors.SurfaceGraphite
-            )
-        }
-    ) { innerPadding ->
-        Box(
+    if (isFullScreen && uiState is InspectUiState.Success) {
+        val success = uiState as InspectUiState.Success
+        Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(innerPadding)
-                .padding(horizontal = 16.dp)
+                .background(Color.Black)
+                .safeDrawingPadding()
         ) {
-            when (val state = uiState) {
-                InspectUiState.Idle -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Text(
-                            text = "Drop in a FLAC, WAV, DSD, ALAC, or MP3",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = QAudioColors.TextPrimary
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Detects upsampled CDs, lossy transcodes & fake 24-bit files.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = QAudioColors.TextSecondary
-                        )
-                    }
-                }
-
-                is InspectUiState.Loading -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        CircularProgressIndicator(color = QAudioColors.LabCyan)
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Analyzing ${state.fileName}…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = QAudioColors.TextSecondary
-                        )
-                    }
-                }
-
-                is InspectUiState.Error -> {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(QAudioColors.SurfaceGraphite)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = state.message,
-                        color = QAudioColors.StatusDanger,
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.align(Alignment.Center)
+                        text = success.fileName,
+                        color = QAudioColors.TextPrimary,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = String.format(
+                            Locale.US,
+                            "%s • %.1f kHz • %d/%d-bit",
+                            success.result.verdict.label,
+                            success.result.sampleRate / 1000f,
+                            success.result.effectiveBits,
+                            success.result.containerBits
+                        ),
+                        color = QAudioColors.LabCyan,
+                        style = MonoReadoutStyle,
+                        fontSize = 11.sp
                     )
                 }
+                IconButton(onClick = { showLabSheet = true }) {
+                    Icon(Icons.Default.Tune, contentDescription = "Lab Settings", tint = QAudioColors.LabCyan)
+                }
+                IconButton(onClick = { isFullScreen = false }) {
+                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
+                }
+            }
 
-                is InspectUiState.Success -> {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(bottom = 88.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp)
-                    ) {
-                        VerdictCard(fileName = state.fileName, result = state.result)
-
-                        val tabs = listOf("Spectrogram", "Spectrum", "Bit-Depth", "Metadata")
-                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
-                            tabs.forEachIndexed { index, label ->
-                                SegmentedButton(
-                                    selected = selectedTab == index,
-                                    onClick = { selectedTab = index },
-                                    shape = SegmentedButtonDefaults.itemShape(index, tabs.size)
-                                ) {
-                                    Text(label, maxLines = 1)
-                                }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when (selectedTab) {
+                    1 -> SpectrumRtaView(
+                        result = success.result,
+                        dbFloor = settings.dbFloor,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    else -> SpectrogramCanvas(
+                        result = success.result,
+                        dbFloor = settings.dbFloor,
+                        palette = settings.palette,
+                        isFullScreen = true,
+                        onToggleFullScreen = { isFullScreen = false }
+                    )
+                }
+            }
+        }
+    } else {
+        Scaffold(
+            containerColor = QAudioColors.SurfaceGraphite,
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = "Q-Audio",
+                            fontWeight = FontWeight.Bold,
+                            color = QAudioColors.TextPrimary
+                        )
+                    },
+                    actions = {
+                        if (uiState is InspectUiState.Success && (selectedTab == 0 || selectedTab == 1)) {
+                            IconButton(onClick = { isFullScreen = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.Fullscreen,
+                                    contentDescription = "Fullscreen Graph",
+                                    tint = QAudioColors.TextPrimary
+                                )
                             }
                         }
+                        IconButton(onClick = { showLabSheet = true }) {
+                            Icon(
+                                imageVector = Icons.Default.Tune,
+                                contentDescription = "Lab Settings",
+                                tint = QAudioColors.LabCyan
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = QAudioColors.SurfaceGraphite
+                    )
+                )
+            },
+            floatingActionButton = {
+                ExtendedFloatingActionButton(
+                    onClick = { picker.launch(arrayOf("audio/*", "*/*")) },
+                    icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
+                    text = { Text("Analyze File") },
+                    containerColor = QAudioColors.LabCyan,
+                    contentColor = QAudioColors.SurfaceGraphite
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .padding(horizontal = 16.dp)
+            ) {
+                when (val state = uiState) {
+                    InspectUiState.Idle -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "Drop in a FLAC, WAV, DSD, ALAC, or MP3",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = QAudioColors.TextPrimary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Detects upsampled CDs, lossy transcodes & fake 24-bit files.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = QAudioColors.TextSecondary
+                            )
+                        }
+                    }
 
-                        when (selectedTab) {
-                            0 -> SpectrogramCanvas(
-                                result = state.result,
-                                dbFloor = settings.dbFloor,
-                                palette = settings.palette
+                    is InspectUiState.Loading -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            CircularProgressIndicator(color = QAudioColors.LabCyan)
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Text(
+                                text = "Analyzing full track: ${state.fileName}…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = QAudioColors.TextSecondary
                             )
-                            1 -> SpectrumRtaView(
-                                result = state.result,
-                                dbFloor = settings.dbFloor
-                            )
-                            2 -> BitDepthView(result = state.result)
-                            3 -> MetadataPanel(result = state.result)
+                        }
+                    }
+
+                    is InspectUiState.Error -> {
+                        Text(
+                            text = state.message,
+                            color = QAudioColors.StatusDanger,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.align(Alignment.Center)
+                        )
+                    }
+
+                    is InspectUiState.Success -> {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(rememberScrollState())
+                                .padding(bottom = 88.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            VerdictCard(fileName = state.fileName, result = state.result)
+
+                            val tabs = listOf("Spectro", "Spectrum", "Bits", "Info")
+                            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                tabs.forEachIndexed { index, label ->
+                                    SegmentedButton(
+                                        selected = selectedTab == index,
+                                        onClick = { selectedTab = index },
+                                        shape = SegmentedButtonDefaults.itemShape(index, tabs.size)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+
+                            when (selectedTab) {
+                                0 -> SpectrogramCanvas(
+                                    result = state.result,
+                                    dbFloor = settings.dbFloor,
+                                    palette = settings.palette,
+                                    isFullScreen = false,
+                                    onToggleFullScreen = { isFullScreen = true }
+                                )
+                                1 -> SpectrumRtaView(
+                                    result = state.result,
+                                    dbFloor = settings.dbFloor
+                                )
+                                2 -> BitDepthView(result = state.result)
+                                3 -> MetadataPanel(result = state.result)
+                            }
                         }
                     }
                 }
@@ -241,6 +337,13 @@ fun InspectScreen(viewModel: InspectViewModel) {
 
                 Text("Spectrogram Palette", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = settings.palette == SpectrogramPalette.ASPECT_BLUE,
+                        onClick = {
+                            viewModel.updateSettings(context) { it.copy(palette = SpectrogramPalette.ASPECT_BLUE) }
+                        },
+                        label = { Text("Blue Spectrum") }
+                    )
                     FilterChip(
                         selected = settings.palette == SpectrogramPalette.INFERNO,
                         onClick = {

@@ -87,6 +87,21 @@ int main() {
         assert(!stats.isFake24Bit);
     }
 
+    // 6. Streaming FFT matches full-track detection
+    {
+        auto sweep = makeLogSweep(96000, 1.5, 100.0f, 44000.0f);
+        fft.beginStream(96000, 1.5, 120, 256);
+        for (size_t i = 0; i < sweep.size(); i += 4096) {
+            size_t chunk = std::min<size_t>(4096, sweep.size() - i);
+            fft.pushStreamSamples(sweep.data() + i, chunk);
+        }
+        auto spec = fft.finishStream();
+        auto res = cutoffDetector.analyze(spec, 96000, true);
+        std::cout << "[Test 6] Streaming 96k cutoff=" << res.detectedCutoffHz
+                  << " Hz cols=" << spec.timeColumns << "\n";
+        assert(res.verdict == qaudio::ForensicVerdict::TRUE_HIRES);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }
