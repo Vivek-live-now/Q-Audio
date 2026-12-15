@@ -50,7 +50,9 @@ sealed interface NullTestUiState {
     data class Success(
         val fileNameA: String,
         val fileNameB: String,
-        val result: NativeNullTestResult
+        val result: NativeNullTestResult,
+        val resultA: NativeAnalysisResult? = null,
+        val resultB: NativeAnalysisResult? = null
     ) : NullTestUiState
     data class Error(val message: String) : NullTestUiState
 }
@@ -286,7 +288,8 @@ class InspectViewModel : ViewModel() {
     fun runNullTest(context: Context, uriB: Uri) {
         val uriA = lastUri ?: return
         val appCtx = context.applicationContext
-        val nameA = (uiState.value as? InspectUiState.Success)?.fileName ?: resolveFileName(appCtx, uriA)
+        val currentSuccess = uiState.value as? InspectUiState.Success
+        val nameA = currentSuccess?.fileName ?: resolveFileName(appCtx, uriA)
         val nameB = resolveFileName(appCtx, uriB)
         _nullTestState.value = NullTestUiState.Loading(nameA, nameB)
 
@@ -301,20 +304,34 @@ class InspectViewModel : ViewModel() {
                     return@launch
                 }
                 val current = _settings.value
+                var resB: NativeAnalysisResult? = null
                 val res = pfdA.use { a ->
                     pfdB.use { b ->
-                        NativeAudioEngine.compareFds(
+                        val cmp = NativeAudioEngine.compareFds(
                             fdA = a.fd,
                             fdB = b.fd,
                             fftSize = current.fftSize,
                             windowType = current.windowType
                         )
+                        resB = NativeAudioEngine.analyzeFd(
+                            fd = b.fd,
+                            fftSize = current.fftSize,
+                            windowType = current.windowType,
+                            channelMode = 0
+                        )
+                        cmp
                     }
                 }
                 if (res.error.isNotBlank()) {
                     _nullTestState.value = NullTestUiState.Error(res.error)
                 } else {
-                    _nullTestState.value = NullTestUiState.Success(nameA, nameB, res)
+                    _nullTestState.value = NullTestUiState.Success(
+                        fileNameA = nameA,
+                        fileNameB = nameB,
+                        result = res,
+                        resultA = currentSuccess?.result,
+                        resultB = resB?.takeIf { it.error.isBlank() }
+                    )
                 }
             } catch (t: Throwable) {
                 _nullTestState.value = NullTestUiState.Error(t.message ?: "Null test comparison failed.")

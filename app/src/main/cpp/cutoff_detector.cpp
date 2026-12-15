@@ -50,6 +50,7 @@ CutoffAnalysis CutoffDetector::analyze(
     const float nyquist = static_cast<float>(sampleRate) * 0.5f;
     const auto& peak = spec.peakSpectrumDb;
     const float refDb = bandPeakDb(peak, nyquist, 1000.0f, 10000.0f);
+    const float highMidRefDb = bandMeanDb(peak, nyquist, 8000.0f, 12000.0f);
 
     if (refDb < -70.0f) {
         out.verdict = ForensicVerdict::INCONCLUSIVE;
@@ -57,12 +58,17 @@ CutoffAnalysis CutoffDetector::analyze(
         return out;
     }
 
-    // Scan downward from 96% of Nyquist in 250 Hz steps to find where real signal begins
+    // Compare against both global peak and upper-mid air band (8-12 kHz) so loud -6 LUFS masters
+    // with natural HF slope aren't truncated mid-slope before their true brickwall floor drop.
     const float stepHz = 250.0f;
-    const float thresholdDb = std::max(-92.0f, refDb - 48.0f);
+    const float thresholdDb = std::clamp(
+        std::min(refDb - 68.0f, highMidRefDb - 45.0f),
+        -96.0f,
+        -84.0f
+    );
     float detectedCutoff = nyquist;
 
-    for (float f = nyquist * 0.96f; f >= 10000.0f; f -= stepHz) {
+    for (float f = nyquist * 0.98f; f >= 10000.0f; f -= stepHz) {
         float localMean = bandMeanDb(peak, nyquist, std::max(0.0f, f - 500.0f), f);
         if (localMean > thresholdDb) {
             detectedCutoff = f;
@@ -89,7 +95,7 @@ CutoffAnalysis CutoffDetector::analyze(
     }
 
     // Lossless container: check for hidden lossy transcode or CD upsample
-    if (detectedCutoff < 20600.0f) {
+    if (detectedCutoff < 20500.0f) {
         out.verdict = ForensicVerdict::LOSSY_TRANSCODE;
         out.confidence = (detectedCutoff < 18500.0f) ? 0.95f : 0.85f;
         std::ostringstream ss;
@@ -111,6 +117,14 @@ CutoffAnalysis CutoffDetector::analyze(
         std::ostringstream ss;
         ss << "Continuous spectral content up to "
            << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
+        out.explanation = ss.str();
+    } else if (sampleRate == 48000 && detectedCutoff < 22200.0f) {
+        out.verdict = ForensicVerdict::CD_QUALITY;
+        out.confidence = 0.90f;
+        std::ostringstream ss;
+        ss << "CD-bandwidth lossless audio ("
+           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
+           << " kHz ceiling) inside a 48 kHz container.";
         out.explanation = ss.str();
     } else {
         out.verdict = ForensicVerdict::CD_QUALITY;

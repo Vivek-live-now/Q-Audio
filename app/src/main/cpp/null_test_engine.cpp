@@ -82,6 +82,49 @@ double computeCorrelationAtLag(
     return (denom > 1e-12) ? (dot / denom) : 0.0;
 }
 
+float evalCubic(float y0, float y1, float y2, float y3, float t) {
+    float a0 = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
+    float a1 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+    float a2 = -0.5f * y0 + 0.5f * y2;
+    float a3 = y1;
+    return ((a0 * t + a1) * t + a2) * t + a3;
+}
+
+double computeFractionalCorrelation(
+    const std::vector<float>& a,
+    const std::vector<float>& b,
+    int64_t intLag,
+    float frac,
+    size_t maxEvalSamples
+) {
+    int64_t startA = std::max<int64_t>(0, intLag) + 2;
+    int64_t startB = std::max<int64_t>(0, -intLag) + 2;
+    if (startA >= static_cast<int64_t>(a.size()) || startB + 2 >= static_cast<int64_t>(b.size())) {
+        return 0.0;
+    }
+    size_t avail = static_cast<size_t>(std::min(
+        static_cast<int64_t>(a.size()) - startA,
+        static_cast<int64_t>(b.size()) - startB - 2
+    ));
+    size_t count = std::min(avail, maxEvalSamples);
+    if (count < 64) return 0.0;
+
+    double dot = 0.0, sqA = 0.0, sqB = 0.0;
+    const float* pa = a.data() + startA;
+    const float* pb = b.data() + startB;
+    for (size_t i = 0; i < count; ++i) {
+        double va = pa[i];
+        double vb = (frac >= 0.0f)
+            ? evalCubic(pb[i - 1], pb[i], pb[i + 1], pb[i + 2], frac)
+            : evalCubic(pb[i - 2], pb[i - 1], pb[i], pb[i + 1], 1.0f + frac);
+        dot += va * vb;
+        sqA += va * va;
+        sqB += vb * vb;
+    }
+    double denom = std::sqrt(sqA * sqB);
+    return (denom > 1e-12) ? (dot / denom) : 0.0;
+}
+
 } // namespace
 
 AlignmentResult NullTestEngine::findBestAlignment(
@@ -188,6 +231,28 @@ AlignmentResult NullTestEngine::findBestAlignment(
     best.isPolarityInverted = (bestSignedCorr < -0.15);
     best.correlation = static_cast<float>(std::clamp(bestAbsCorr, 0.0, 1.0));
 
+    // Sub-sample fractional search (-0.5 .. +0.5 in 0.125 steps) if integer match isn't already near-exact
+    if (bestAbsCorr < 0.99999 && bestAbsCorr > 0.5) {
+        float bestFrac = 0.0f;
+        double bestFracAbs = bestAbsCorr;
+        double bestFracSigned = bestSignedCorr;
+        for (int step = -4; step <= 4; ++step) {
+            if (step == 0) continue;
+            float frac = step * 0.125f;
+            double r = computeFractionalCorrelation(leadA, leadB, bestLag, frac, maxEvalSamples);
+            if (std::abs(r) > bestFracAbs + 1e-5) {
+                bestFracAbs = std::abs(r);
+                bestFracSigned = r;
+                bestFrac = frac;
+            }
+        }
+        if (bestFrac != 0.0f) {
+            best.fractionalShiftSamples = bestFrac;
+            best.isPolarityInverted = (bestFracSigned < -0.15);
+            best.correlation = static_cast<float>(std::clamp(bestFracAbs, 0.0, 1.0));
+        }
+    }
+
     // Estimate gain difference on aligned segment
     int64_t sA = std::max<int64_t>(0, bestLag);
     int64_t sB = std::max<int64_t>(0, -bestLag);
@@ -208,6 +273,10 @@ AlignmentResult NullTestEngine::findBestAlignment(
         double rmsB = std::sqrt(sqB / static_cast<double>(nGain));
         if (rmsA > 1e-9 && rmsB > 1e-9) {
             best.gainDiffDb = static_cast<float>(20.0 * std::log10(rmsB / rmsA));
+            if (std::abs(best.gainDiffDb) >= 0.002f && std::abs(best.gainDiffDb) <= 6.0f && best.correlation >= 0.80f) {
+                best.applyGainMatch = true;
+                best.gainMatchRatio = static_cast<float>(rmsA / rmsB);
+            }
         }
     }
 
@@ -232,29 +301,87 @@ void NullTestSession::begin(
     dotAB_ = 0.0;
     resSqSum_ = 0.0;
     resMaxPeak_ = 0.0f;
+    fracWarmup_ = 0;
+    for (int i = 0; i < 4; ++i) bPrevHist_[i] = 0.0f;
+    aPrevHist_[0] = 0.0f;
+    aPrevHist_[1] = 0.0f;
+
+    timelineBucketSamples_ = std::max<size_t>(1, static_cast<size_t>(sampleRate_ / 2));
+    curBucketSamples_ = 0;
+    curBucketRefSq_ = 0.0;
+    curBucketResSq_ = 0.0;
+    timeline_.clear();
 }
 
 void NullTestSession::pushAlignedSamples(const float* a, const float* b, size_t count) {
     if (!a || !b || count == 0) return;
     diffScratch_.resize(count);
-    const float pol = alignment_.isPolarityInverted ? -1.0f : 1.0f;
+    const float polScale = (alignment_.isPolarityInverted ? -1.0f : 1.0f) *
+        (alignment_.applyGainMatch ? alignment_.gainMatchRatio : 1.0f);
+    const bool useFrac = std::abs(alignment_.fractionalShiftSamples) > 1e-4f;
+    const float frac = alignment_.fractionalShiftSamples;
 
     for (size_t i = 0; i < count; ++i) {
-        float sa = a[i];
-        float sb = b[i] * pol;
+        float rawA = a[i];
+        float rawB = b[i];
+        float sa = rawA;
+        float sbInterp = rawB;
+        if (useFrac) {
+            bPrevHist_[0] = bPrevHist_[1];
+            bPrevHist_[1] = bPrevHist_[2];
+            bPrevHist_[2] = bPrevHist_[3];
+            bPrevHist_[3] = rawB;
+            float a2 = aPrevHist_[0];
+            float a1 = aPrevHist_[1];
+            aPrevHist_[0] = aPrevHist_[1];
+            aPrevHist_[1] = rawA;
+            if (fracWarmup_ < 3) {
+                fracWarmup_++;
+                sa = rawA;
+                sbInterp = rawB;
+            } else if (frac >= 0.0f) {
+                sa = a2;
+                sbInterp = evalCubic(bPrevHist_[0], bPrevHist_[1], bPrevHist_[2], bPrevHist_[3], frac);
+            } else {
+                sa = a1;
+                sbInterp = evalCubic(bPrevHist_[0], bPrevHist_[1], bPrevHist_[2], bPrevHist_[3], 1.0f + frac);
+            }
+        }
+        float sb = sbInterp * polScale;
         float d = sa - sb;
         diffScratch_[i] = d;
 
         float ad = std::abs(d);
         if (ad > resMaxPeak_) resMaxPeak_ = ad;
 
-        sumSqA_ += static_cast<double>(sa) * sa;
+        double sqA = static_cast<double>(sa) * sa;
+        double sqD = static_cast<double>(d) * d;
+        sumSqA_ += sqA;
         sumSqB_ += static_cast<double>(sb) * sb;
         dotAB_ += static_cast<double>(sa) * sb;
-        resSqSum_ += static_cast<double>(d) * d;
+        resSqSum_ += sqD;
+
+        curBucketRefSq_ += sqA;
+        curBucketResSq_ += sqD;
+        curBucketSamples_++;
+        overlapSamples_++;
+
+        if (curBucketSamples_ >= timelineBucketSamples_) {
+            double refRms = std::sqrt(curBucketRefSq_ / static_cast<double>(curBucketSamples_));
+            double resRms = std::sqrt(curBucketResSq_ / static_cast<double>(curBucketSamples_));
+            float relDb = -120.0f;
+            if (refRms > 1e-7) {
+                double ratio = resRms / refRms;
+                relDb = (ratio > 1e-6) ? static_cast<float>(std::clamp(20.0 * std::log10(ratio), -120.0, 0.0)) : -120.0f;
+            }
+            double tSec = static_cast<double>(overlapSamples_ - curBucketSamples_ / 2) / sampleRate_;
+            timeline_.push_back({tSec, relDb});
+            curBucketSamples_ = 0;
+            curBucketRefSq_ = 0.0;
+            curBucketResSq_ = 0.0;
+        }
     }
 
-    overlapSamples_ += count;
     fft_.pushStreamSamples(diffScratch_.data(), count);
 }
 
@@ -262,11 +389,26 @@ NullTestReport NullTestSession::finish() {
     NullTestReport out;
     out.targetSampleRate = sampleRate_;
     out.offsetSamples = alignment_.lagSamples;
+    out.fractionalOffsetSamples = alignment_.fractionalShiftSamples;
+    double totalShift = static_cast<double>(alignment_.lagSamples) + alignment_.fractionalShiftSamples;
     out.offsetMs = (sampleRate_ > 0)
-        ? (static_cast<double>(alignment_.lagSamples) * 1000.0 / static_cast<double>(sampleRate_))
+        ? (totalShift * 1000.0 / static_cast<double>(sampleRate_))
         : 0.0;
     out.isPolarityInverted = alignment_.isPolarityInverted;
+    out.isGainMatched = alignment_.applyGainMatch;
     out.gainDiffDb = alignment_.gainDiffDb;
+
+    if (curBucketSamples_ > static_cast<size_t>(std::max(1, sampleRate_ / 8))) {
+        double refRms = std::sqrt(curBucketRefSq_ / static_cast<double>(curBucketSamples_));
+        double resRms = std::sqrt(curBucketResSq_ / static_cast<double>(curBucketSamples_));
+        float relDb = -120.0f;
+        if (refRms > 1e-7) {
+            double ratio = resRms / refRms;
+            relDb = (ratio > 1e-6) ? static_cast<float>(std::clamp(20.0 * std::log10(ratio), -120.0, 0.0)) : -120.0f;
+        }
+        double tSec = static_cast<double>(overlapSamples_ - curBucketSamples_ / 2) / sampleRate_;
+        timeline_.push_back({tSec, relDb});
+    }
 
     if (overlapSamples_ == 0) {
         out.verdict = NullTestVerdict::INCONCLUSIVE;
@@ -275,6 +417,35 @@ NullTestReport NullTestSession::finish() {
     }
 
     out.overlapDurationSeconds = static_cast<double>(overlapSamples_) / static_cast<double>(sampleRate_);
+
+    // Peak timeline spike + downsample to <= 120 points via max-pooling so spikes stay sharp
+    float maxRel = -120.0f;
+    double maxTime = 0.0;
+    for (const auto& pt : timeline_) {
+        if (pt.relDb > maxRel) {
+            maxRel = pt.relDb;
+            maxTime = pt.timeSec;
+        }
+    }
+    out.maxDiffRelDb = maxRel;
+    out.maxDiffTimeSeconds = maxTime;
+
+    const size_t targetPts = 120;
+    if (timeline_.size() <= targetPts) {
+        out.diffTimelineDb.reserve(timeline_.size());
+        for (const auto& pt : timeline_) out.diffTimelineDb.push_back(pt.relDb);
+    } else {
+        out.diffTimelineDb.reserve(targetPts);
+        for (size_t i = 0; i < targetPts; ++i) {
+            size_t b0 = (i * timeline_.size()) / targetPts;
+            size_t b1 = std::min(timeline_.size(), ((i + 1) * timeline_.size()) / targetPts);
+            float peakVal = -120.0f;
+            for (size_t k = b0; k < b1; ++k) {
+                if (timeline_[k].relDb > peakVal) peakVal = timeline_[k].relDb;
+            }
+            out.diffTimelineDb.push_back(peakVal);
+        }
+    }
 
     auto toDb = [](double lin) -> float {
         if (lin <= 1e-12) return -120.0f;

@@ -217,7 +217,7 @@ fun MetadataPanel(
         colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetaRow("Codec / Container", "${result.codecName.uppercase(Locale.US)} / ${result.containerFormat}")
+            MetaRow("Codec / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}")
             MetaRow("Decoded Format", result.decodedSampleFormat.ifBlank { "unknown" })
             MetaRow(
                 "Sample Rate / Nyquist",
@@ -236,6 +236,14 @@ fun MetadataPanel(
             MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless")
             MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" })
         }
+    }
+}
+
+private fun formatContainer(raw: String): String {
+    val clean = raw.trim().lowercase(Locale.US)
+    return when {
+        "m4a" in clean || "mp4" in clean -> "M4A / MP4"
+        else -> clean.substringBefore(',').uppercase(Locale.US)
     }
 }
 

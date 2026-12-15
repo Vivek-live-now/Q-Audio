@@ -223,6 +223,48 @@ int main() {
         assert(nt.correlation > 0.99f);
     }
 
+    // 12. Loud -7 LUFS sloped full-bandwidth CD track must NOT falsely trip 16 kHz cutoff
+    {
+        qaudio::SpectrogramData loudSpec;
+        loudSpec.maxFreqHz = 22050.0f;
+        const size_t bins = 4097;
+        loudSpec.peakSpectrumDb.resize(bins, -120.0f);
+        for (size_t b = 0; b < bins; ++b) {
+            float freq = (static_cast<float>(b) / (bins - 1)) * loudSpec.maxFreqHz;
+            if (freq < 21400.0f) {
+                // -5 dB at 1-2 kHz sloping naturally down to -75 dB by 21.3 kHz
+                float t = std::clamp((freq - 1000.0f) / 20400.0f, 0.0f, 1.0f);
+                loudSpec.peakSpectrumDb[b] = -5.0f - 70.0f * t;
+            } else {
+                loudSpec.peakSpectrumDb[b] = -115.0f;
+            }
+        }
+        auto res = cutoffDetector.analyze(loudSpec, 44100, true);
+        std::cout << "[Test 12] Loud sloped CD cutoff=" << res.detectedCutoffHz
+                  << " Hz verdict=" << static_cast<int>(res.verdict) << "\n";
+        assert(res.verdict == qaudio::ForensicVerdict::CD_QUALITY);
+        assert(res.detectedCutoffHz >= 21000.0f);
+    }
+
+    // 13. Gain-matched Null Test (+0.5 dB master level difference still cancels cleanly)
+    {
+        const int sr = 44100;
+        auto base = makeLogSweep(sr, 2.0, 100.0f, 18000.0f);
+        std::vector<float> louder(base.size());
+        const float gain = std::pow(10.0f, 0.5f / 20.0f);
+        for (size_t i = 0; i < base.size(); ++i) louder[i] = base[i] * gain;
+        auto nt = qaudio::NullTestEngine::compareBuffers(
+            base, louder, sr, 4096, qaudio::WindowType::HANN
+        );
+        std::cout << "[Test 13] Gain-matched diffDb=" << nt.gainDiffDb
+                  << " matched=" << nt.isGainMatched
+                  << " depth=" << nt.nullDepthDb
+                  << " timelinePts=" << nt.diffTimelineDb.size() << "\n";
+        assert(nt.isGainMatched);
+        assert(nt.nullDepthDb < -95.0f);
+        assert(!nt.diffTimelineDb.empty());
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

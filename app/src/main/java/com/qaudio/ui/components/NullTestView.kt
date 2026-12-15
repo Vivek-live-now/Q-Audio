@@ -1,6 +1,7 @@
 package com.qaudio.ui.components
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -26,6 +27,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -41,18 +43,27 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.qaudio.nativebridge.ForensicVerdict
+import com.qaudio.nativebridge.NativeAnalysisResult
+import com.qaudio.nativebridge.NativeNullTestResult
 import com.qaudio.nativebridge.NullTestVerdict
 import com.qaudio.ui.NullTestUiState
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun NullTestDialog(
@@ -64,8 +75,8 @@ fun NullTestDialog(
 ) {
     if (state is NullTestUiState.Idle) return
 
-    var graphTab by remember { mutableIntStateOf(0) } // 0 = Diff Spectro, 1 = Diff RTA
-    var diffFullScreen by remember { mutableIntStateOf(0) } // 0 = normal, 1 = fullscreen
+    var graphTab by remember { mutableIntStateOf(0) } // 0 = Diff Spectro, 1 = Diff RTA, 2 = Timeline
+    var diffFullScreen by remember { mutableIntStateOf(0) }
 
     Dialog(
         onDismissRequest = {
@@ -87,7 +98,6 @@ fun NullTestDialog(
                 .background(QAudioColors.SurfaceGraphite)
                 .safeDrawingPadding()
         ) {
-            // Top bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -151,7 +161,7 @@ fun NullTestDialog(
                             CircularProgressIndicator(color = QAudioColors.LabCyan)
                             Spacer(modifier = Modifier.height(16.dp))
                             Text(
-                                text = "Aligning waveforms & subtracting difference...",
+                                text = "Aligning waveforms, comparing specs & subtracting...",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = QAudioColors.TextPrimary
                             )
@@ -203,19 +213,19 @@ fun NullTestDialog(
 
                     if (diffFullScreen == 1) {
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                            if (graphTab == 0) {
-                                SpectrogramCanvas(
+                            when (graphTab) {
+                                0 -> SpectrogramCanvas(
                                     result = spectralResult,
                                     dbFloor = dbFloor,
                                     palette = palette,
                                     isFullScreen = true
                                 )
-                            } else {
-                                SpectrumRtaView(
+                                1 -> SpectrumRtaView(
                                     result = spectralResult,
                                     dbFloor = dbFloor,
                                     isFullScreen = true
                                 )
+                                else -> DiffTimelineCard(result = r, isFullScreen = true)
                             }
                         }
                     } else {
@@ -227,6 +237,7 @@ fun NullTestDialog(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            // Null Test Summary Card
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(20.dp),
@@ -252,8 +263,12 @@ fun NullTestDialog(
                                             )
                                         }
                                         Text(
-                                            text = String.format(Locale.US, "%.1f kHz ref", r.targetSampleRate / 1000f),
+                                            text = buildString {
+                                                append(String.format(Locale.US, "%.1f kHz", r.targetSampleRate / 1000f))
+                                                if (r.isGainMatched) append(" • Gain-Matched")
+                                            },
                                             style = MonoReadoutStyle,
+                                            fontSize = 11.sp,
                                             color = QAudioColors.TextSecondary
                                         )
                                     }
@@ -264,7 +279,7 @@ fun NullTestDialog(
                                         color = QAudioColors.TextSecondary
                                     )
 
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
                                         NullMetricCell(
                                             "NULL DEPTH",
                                             String.format(Locale.US, "%.1f dB", r.nullDepthDb),
@@ -276,10 +291,15 @@ fun NullTestDialog(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
                                         NullMetricCell(
                                             "TIME OFFSET",
-                                            String.format(Locale.US, "%+.2f ms (%d smp)", r.offsetMs, r.offsetSamples),
+                                            String.format(
+                                                Locale.US,
+                                                "%+.2f ms (%.1f smp)",
+                                                r.offsetMs,
+                                                r.offsetSamples + r.fractionalOffsetSamples
+                                            ),
                                             modifier = Modifier.weight(1f)
                                         )
                                         NullMetricCell(
@@ -288,7 +308,7 @@ fun NullTestDialog(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
                                         NullMetricCell(
                                             "RESIDUAL PEAK",
                                             String.format(Locale.US, "%.1f dBFS", r.residualPeakDbfs),
@@ -300,7 +320,7 @@ fun NullTestDialog(
                                             modifier = Modifier.weight(1f)
                                         )
                                     }
-                                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Row(modifier = Modifier.fillMaxWidth()) {
                                         NullMetricCell(
                                             "POLARITY",
                                             if (r.isPolarityInverted) "Inverted (Corrected)" else "In-Phase",
@@ -316,7 +336,18 @@ fun NullTestDialog(
                                 }
                             }
 
-                            val tabs = listOf("Diff Spectrogram", "Diff RTA")
+                            // Side-by-side A vs B Quality Scorecard
+                            if (state.resultA != null && state.resultB != null) {
+                                QualityScorecardCard(
+                                    fileNameA = state.fileNameA,
+                                    a = state.resultA,
+                                    fileNameB = state.fileNameB,
+                                    b = state.resultB,
+                                    nullResult = r
+                                )
+                            }
+
+                            val tabs = listOf("Diff Spectro", "Diff RTA", "Timeline")
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 tabs.forEachIndexed { idx, label ->
                                     SegmentedButton(
@@ -325,30 +356,343 @@ fun NullTestDialog(
                                         shape = SegmentedButtonDefaults.itemShape(idx, tabs.size),
                                         icon = {}
                                     ) {
-                                        Text(label, fontSize = 12.sp, maxLines = 1)
+                                        Text(label, fontSize = 11.sp, maxLines = 1)
                                     }
                                 }
                             }
 
-                            if (graphTab == 0) {
-                                SpectrogramCanvas(
+                            when (graphTab) {
+                                0 -> SpectrogramCanvas(
                                     result = spectralResult,
                                     dbFloor = dbFloor,
                                     palette = palette,
                                     isFullScreen = false
                                 )
-                            } else {
-                                SpectrumRtaView(
+                                1 -> SpectrumRtaView(
                                     result = spectralResult,
                                     dbFloor = dbFloor,
                                     isFullScreen = false
                                 )
+                                else -> DiffTimelineCard(result = r, isFullScreen = false)
                             }
                         }
                     }
                 }
 
                 NullTestUiState.Idle -> Unit
+            }
+        }
+    }
+}
+
+@Composable
+private fun QualityScorecardCard(
+    fileNameA: String,
+    a: NativeAnalysisResult,
+    fileNameB: String,
+    b: NativeAnalysisResult,
+    nullResult: NativeNullTestResult
+) {
+    val summary = remember(a, b, nullResult) { buildQualityComparisonSummary(fileNameA, a, fileNameB, b, nullResult) }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+    ) {
+        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "A vs B Quality Scorecard",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = QAudioColors.TextPrimary
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(summary.badgeColor.copy(alpha = 0.18f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = summary.badgeText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = summary.badgeColor
+                    )
+                }
+            }
+
+            Text(
+                text = summary.reason,
+                style = MaterialTheme.typography.bodySmall,
+                color = QAudioColors.TextSecondary
+            )
+
+            HorizontalDivider(color = QAudioColors.GridLine)
+
+            ScoreRow("Track", fileNameA.take(14), fileNameB.take(14), isHeader = true)
+            ScoreRow("Verdict", a.verdict.label, b.verdict.label)
+            ScoreRow(
+                "Format",
+                String.format(Locale.US, "%s %.1fk", a.codecName.uppercase(Locale.US), a.sampleRate / 1000f),
+                String.format(Locale.US, "%s %.1fk", b.codecName.uppercase(Locale.US), b.sampleRate / 1000f)
+            )
+            ScoreRow(
+                "Cutoff",
+                String.format(Locale.US, "%.1f kHz", a.detectedCutoffHz / 1000f),
+                String.format(Locale.US, "%.1f kHz", b.detectedCutoffHz / 1000f)
+            )
+            ScoreRow(
+                "True Bits",
+                "${a.effectiveBits}/${a.containerBits}-bit",
+                "${b.effectiveBits}/${b.containerBits}-bit"
+            )
+            ScoreRow(
+                "True Peak",
+                String.format(Locale.US, "%+.2f dBTP", a.truePeakDbtp),
+                String.format(Locale.US, "%+.2f dBTP", b.truePeakDbtp)
+            )
+            ScoreRow("Clipped", "${a.clippedSamples}", "${b.clippedSamples}")
+            ScoreRow(
+                "DR / LUFS",
+                String.format(Locale.US, "DR%d / %.1f", a.drScore, a.integratedLufs),
+                String.format(Locale.US, "DR%d / %.1f", b.drScore, b.integratedLufs)
+            )
+        }
+    }
+}
+
+private data class QualitySummary(
+    val badgeText: String,
+    val badgeColor: Color,
+    val reason: String
+)
+
+private fun buildQualityComparisonSummary(
+    nameA: String,
+    a: NativeAnalysisResult,
+    nameB: String,
+    b: NativeAnalysisResult,
+    nullResult: NativeNullTestResult
+): QualitySummary {
+    if (nullResult.verdict == NullTestVerdict.BIT_IDENTICAL) {
+        return QualitySummary(
+            badgeText = "IDENTICAL AUDIO",
+            badgeColor = QAudioColors.LabTeal,
+            reason = "Both files cancel to noise floor — identical PCM audio."
+        )
+    }
+
+    var scoreA = 0
+    var scoreB = 0
+    val notes = mutableListOf<String>()
+
+    fun rankVerdict(v: ForensicVerdict): Int = when (v) {
+        ForensicVerdict.TRUE_HIRES -> 4
+        ForensicVerdict.CD_QUALITY -> 3
+        ForensicVerdict.UPSAMPLED_CD, ForensicVerdict.FAKE_24BIT -> 2
+        ForensicVerdict.INCONCLUSIVE -> 1
+        ForensicVerdict.LOSSY_TRANSCODE -> 0
+    }
+
+    val rvA = rankVerdict(a.verdict)
+    val rvB = rankVerdict(b.verdict)
+    if (rvA > rvB) {
+        scoreA += 3
+        notes += "A has cleaner source integrity (${a.verdict.label} vs ${b.verdict.label})"
+    } else if (rvB > rvA) {
+        scoreB += 3
+        notes += "B has cleaner source integrity (${b.verdict.label} vs ${a.verdict.label})"
+    }
+
+    if (a.detectedCutoffHz > b.detectedCutoffHz + 2000f) {
+        scoreA += 2
+        notes += String.format(Locale.US, "A extends higher (%.1f vs %.1f kHz)", a.detectedCutoffHz / 1000f, b.detectedCutoffHz / 1000f)
+    } else if (b.detectedCutoffHz > a.detectedCutoffHz + 2000f) {
+        scoreB += 2
+        notes += String.format(Locale.US, "B extends higher (%.1f vs %.1f kHz)", b.detectedCutoffHz / 1000f, a.detectedCutoffHz / 1000f)
+    }
+
+    val cleanPeakA = a.truePeakDbtp <= 0.0f && a.clippedSamples == 0
+    val cleanPeakB = b.truePeakDbtp <= 0.0f && b.clippedSamples == 0
+    if (cleanPeakA && !cleanPeakB) {
+        scoreA += 2
+        notes += String.format(Locale.US, "A avoids inter-sample clipping (%+.2f vs %+.2f dBTP)", a.truePeakDbtp, b.truePeakDbtp)
+    } else if (cleanPeakB && !cleanPeakA) {
+        scoreB += 2
+        notes += String.format(Locale.US, "B avoids inter-sample clipping (%+.2f vs %+.2f dBTP)", b.truePeakDbtp, a.truePeakDbtp)
+    }
+
+    if (a.drScore >= b.drScore + 2) {
+        scoreA += 2
+        notes += "A has higher Dynamic Range (DR${a.drScore} vs DR${b.drScore})"
+    } else if (b.drScore >= a.drScore + 2) {
+        scoreB += 2
+        notes += "B has higher Dynamic Range (DR${b.drScore} vs DR${a.drScore})"
+    }
+
+    val reasonText = if (notes.isEmpty()) {
+        "Both releases show equivalent spectral bandwidth, headroom, and dynamics."
+    } else {
+        notes.joinToString("; ") + "."
+    }
+
+    return when {
+        scoreA > scoreB -> QualitySummary("FILE A CLEANER", QAudioColors.LabCyan, reasonText)
+        scoreB > scoreA -> QualitySummary("FILE B CLEANER", QAudioColors.LabTeal, reasonText)
+        else -> QualitySummary("EQUIVALENT QUALITY", QAudioColors.TextSecondary, reasonText)
+    }
+}
+
+@Composable
+private fun ScoreRow(
+    metric: String,
+    valA: String,
+    valB: String,
+    isHeader: Boolean = false
+) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = metric,
+            style = if (isHeader) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+            color = QAudioColors.TextSecondary,
+            modifier = Modifier.weight(0.9f)
+        )
+        Text(
+            text = valA,
+            style = if (isHeader) MaterialTheme.typography.labelSmall else MonoReadoutStyle,
+            color = if (isHeader) QAudioColors.LabCyan else QAudioColors.TextPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.1f)
+        )
+        Text(
+            text = valB,
+            style = if (isHeader) MaterialTheme.typography.labelSmall else MonoReadoutStyle,
+            color = if (isHeader) QAudioColors.LabTeal else QAudioColors.TextPrimary,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1.1f)
+        )
+    }
+}
+
+@Composable
+private fun DiffTimelineCard(
+    result: NativeNullTestResult,
+    isFullScreen: Boolean
+) {
+    val peakSec = result.maxDiffTimeSeconds.toInt().coerceAtLeast(0)
+    val peakTimeStr = String.format(Locale.US, "%d:%02d", peakSec / 60, peakSec % 60)
+
+    val cardMod = if (isFullScreen) {
+        Modifier
+            .fillMaxSize()
+            .background(QAudioColors.SurfaceGraphite)
+            .padding(16.dp)
+    } else {
+        Modifier.fillMaxWidth()
+    }
+
+    Card(
+        modifier = cardMod,
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+    ) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Difference Over Time (dB)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = QAudioColors.TextPrimary
+                )
+                Text(
+                    text = String.format(Locale.US, "Peak @ %s: %.1f dB", peakTimeStr, result.maxDiffRelDb),
+                    style = MonoReadoutStyle,
+                    fontSize = 11.sp,
+                    color = QAudioColors.StatusWarning
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .then(if (isFullScreen) Modifier.weight(1f) else Modifier.height(220.dp))
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(34.dp)
+                        .fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    listOf("0", "-30", "-60", "-90", "-120").forEach { lbl ->
+                        Text(
+                            text = lbl,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = QAudioColors.TextSecondary
+                        )
+                    }
+                }
+
+                Canvas(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(QAudioColors.ViewportBlack)
+                ) {
+                    for (i in 1..3) {
+                        val y = size.height * (i / 4f)
+                        drawLine(
+                            color = QAudioColors.GridLine.copy(alpha = 0.5f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1f
+                        )
+                    }
+
+                    val pts = result.diffTimelineDb
+                    if (pts.size >= 2) {
+                        val linePath = Path()
+                        pts.forEachIndexed { idx, db ->
+                            val x = (idx.toFloat() / (pts.size - 1)) * size.width
+                            val norm = ((db + 120f) / 120f).coerceIn(0f, 1f)
+                            val y = size.height * (1f - norm)
+                            if (idx == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
+                        }
+                        drawPath(linePath, color = QAudioColors.LabCyan, style = Stroke(width = 2.5f))
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 34.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                val dur = result.overlapDurationSeconds.coerceAtLeast(0.0)
+                for (i in 0..4) {
+                    val sec = (dur * i / 4.0).roundToInt()
+                    Text(
+                        text = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = QAudioColors.TextSecondary
+                    )
+                }
             }
         }
     }

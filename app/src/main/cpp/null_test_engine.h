@@ -8,11 +8,12 @@
 namespace qaudio {
 
 struct AlignmentResult {
-    // Positive lagSamples means Track B starts later relative to A (align A[i + lag] with B[i]).
-    // Wait: let's define lagSamples consistently:
     // skipA = max(0, lagSamples), skipB = max(0, -lagSamples), so A[skipA + i] aligns with B[skipB + i].
     int64_t lagSamples = 0;
+    float fractionalShiftSamples = 0.0f; // sub-sample shift (-0.5 .. +0.5) applied to B for finest null
     bool isPolarityInverted = false;
+    bool applyGainMatch = false;
+    float gainMatchRatio = 1.0f;
     float correlation = 0.0f;
     float gainDiffDb = 0.0f;
 };
@@ -62,6 +63,20 @@ private:
     double dotAB_ = 0.0;
     double resSqSum_ = 0.0;
     float resMaxPeak_ = 0.0f;
+    float bPrevHist_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    float aPrevHist_[2] = {0.0f, 0.0f};
+    uint64_t fracWarmup_ = 0;
+
+    // Difference-over-time buckets (0.5 s resolution merged to <=120 display buckets on finish)
+    size_t timelineBucketSamples_ = 22050;
+    size_t curBucketSamples_ = 0;
+    double curBucketRefSq_ = 0.0;
+    double curBucketResSq_ = 0.0;
+    struct TimelineBucket {
+        double timeSec = 0.0;
+        float relDb = -120.0f;
+    };
+    std::vector<TimelineBucket> timeline_;
     std::vector<float> diffScratch_;
 };
 

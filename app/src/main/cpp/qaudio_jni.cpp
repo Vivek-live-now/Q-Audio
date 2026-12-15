@@ -171,7 +171,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_compareFds(
     jmethodID ctor = env->GetMethodID(
         resultCls,
         "<init>",
-        "(Ljava/lang/String;IIDDJZFFFFFFLjava/lang/String;IIF[F[F[F)V"
+        "(Ljava/lang/String;IIDDJFZZFFFFFFDF[FLjava/lang/String;IIF[F[F[F)V"
     );
 
     auto makeStr = [&](const std::string& s) {
@@ -194,13 +194,18 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_compareFds(
         r.overlapDurationSeconds,
         r.offsetMs,
         static_cast<jlong>(r.offsetSamples),
+        r.fractionalOffsetSamples,
         r.isPolarityInverted ? JNI_TRUE : JNI_FALSE,
+        r.isGainMatched ? JNI_TRUE : JNI_FALSE,
         r.gainDiffDb,
         r.correlation,
         r.residualPeakDbfs,
         r.residualRmsDbfs,
         r.nullDepthDb,
         r.refRmsDbfs,
+        r.maxDiffTimeSeconds,
+        r.maxDiffRelDb,
+        toFloatArray(r.diffTimelineDb),
         makeStr(r.explanation),
         spec.timeColumns,
         spec.freqBins,

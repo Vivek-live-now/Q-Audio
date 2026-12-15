@@ -115,13 +115,18 @@ struct NullTestReport {
     double overlapDurationSeconds = 0.0;
     double offsetMs = 0.0;
     int64_t offsetSamples = 0;
+    float fractionalOffsetSamples = 0.0f;
     bool isPolarityInverted = false;
+    bool isGainMatched = false;
     float gainDiffDb = 0.0f;
     float correlation = 0.0f;
     float residualPeakDbfs = -120.0f;
     float residualRmsDbfs = -120.0f;
     float nullDepthDb = 0.0f;
     float refRmsDbfs = -120.0f;
+    double maxDiffTimeSeconds = 0.0;
+    float maxDiffRelDb = -120.0f;
+    std::vector<float> diffTimelineDb;
     std::string explanation;
     SpectrogramData diffSpectrogram;
     std::string error;
