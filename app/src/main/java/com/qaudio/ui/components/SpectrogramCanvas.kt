@@ -417,29 +417,32 @@ fun SpectrogramCanvas(
                 }
 
                 // 1x Zoom Reset Pill (auto-hides after 2.5s, reappears on touch)
-                AnimatedVisibility(
-                    visible = zoom > 1.05f && controlsVisible,
-                    enter = fadeIn(),
-                    exit = fadeOut(),
+                Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                 ) {
-                    Text(
-                        text = String.format(Locale.US, "%.1f× Reset", zoom),
-                        color = QAudioColors.LabCyan,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color.Black.copy(alpha = 0.78f))
-                            .clickable {
-                                zoom = 1f
-                                offsetX = 0f
-                            }
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
-                    )
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = zoom > 1.05f && controlsVisible,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "%.1f× Reset", zoom),
+                            color = QAudioColors.LabCyan,
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color.Black.copy(alpha = 0.78f))
+                                .clickable {
+                                    zoom = 1f
+                                    offsetX = 0f
+                                }
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
                 }
             }
 
