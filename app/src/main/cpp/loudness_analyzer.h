@@ -49,11 +49,20 @@ private:
     float curDrPeakR_ = 0.0f;
     std::vector<double> drRmsList_;
     std::vector<float> drPeakList_;
+    std::vector<double> drRmsListL_;
+    std::vector<float> drPeakListL_;
+    std::vector<double> drRmsListR_;
+    std::vector<float> drPeakListR_;
 
     // Overall peak / true peak / RMS / clipping
     double totalSqSum_ = 0.0;
     uint64_t totalSampleCount_ = 0;
+    double totalSqSumL_ = 0.0;
+    double totalSqSumR_ = 0.0;
+    uint64_t totalFrames_ = 0;
     float maxSamplePeak_ = 0.0f;
+    float maxSamplePeakL_ = 0.0f;
+    float maxSamplePeakR_ = 0.0f;
     float maxTruePeak_ = 0.0f;
     int32_t clippedSamples_ = 0;
 
@@ -64,6 +73,11 @@ private:
     void initKWeightingFilters();
     static float cubicInterpolate(float y0, float y1, float y2, float y3, float t);
     void updateTruePeak(float sample, float hist[4]);
+    static int32_t computeDrScore(
+        const std::vector<double>& rmsList,
+        const std::vector<float>& peakList,
+        float fallbackCrestDb
+    );
 };
 
 } // namespace qaudio

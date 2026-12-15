@@ -2,6 +2,7 @@
 #include "cutoff_detector.h"
 #include "fft_engine.h"
 #include "loudness_analyzer.h"
+#include "null_test_engine.h"
 #include "stereo_analyzer.h"
 
 #include <cassert>
@@ -154,6 +155,72 @@ int main() {
                   << " inverted=" << st2.isPhaseInverted << "\n";
         assert(st2.isPhaseInverted);
         assert(st2.correlation < -0.999f);
+    }
+
+    // 9. Per-channel loudness stats (asymmetric L vs R)
+    {
+        const int sr = 48000;
+        const size_t n = sr * 4;
+        std::vector<float> l(n), r(n);
+        for (size_t i = 0; i < n; ++i) {
+            float s = std::sin(2.0f * kPi * 1000.0f * static_cast<float>(i) / sr);
+            l[i] = 0.5f * s;   // ~ -6.02 dBFS peak
+            r[i] = 0.125f * s; // ~ -18.06 dBFS peak
+        }
+        qaudio::LoudnessAnalyzer la;
+        la.reset(sr, 2);
+        la.pushFrames(l.data(), r.data(), n);
+        auto ls = la.finish();
+        std::cout << "[Test 9] Ch1 Peak=" << ls.ch1PeakDbfs
+                  << " Ch2 Peak=" << ls.ch2PeakDbfs << "\n";
+        assert(ls.ch1PeakDbfs > -6.5f && ls.ch1PeakDbfs < -5.5f);
+        assert(ls.ch2PeakDbfs > -18.5f && ls.ch2PeakDbfs < -17.5f);
+        assert(ls.ch1RmsDbfs > ls.ch2RmsDbfs + 11.0f);
+    }
+
+    // 10. Null test: shifted + polarity-inverted identical sweep -> exact lag + BIT_IDENTICAL
+    {
+        const int sr = 44100;
+        auto base = makeLogSweep(sr, 2.0, 80.0f, 18000.0f);
+        const size_t shift = 1350; // ~30.6 ms offset
+        std::vector<float> shiftedInv(base.size() + shift, 0.0f);
+        for (size_t i = 0; i < base.size(); ++i) {
+            shiftedInv[i + shift] = -base[i];
+        }
+        auto nt = qaudio::NullTestEngine::compareBuffers(
+            base, shiftedInv, sr, 4096, qaudio::WindowType::HANN
+        );
+        std::cout << "[Test 10] Null Identical lag=" << nt.offsetSamples
+                  << " inv=" << nt.isPolarityInverted
+                  << " depth=" << nt.nullDepthDb
+                  << " verdict=" << static_cast<int>(nt.verdict) << "\n";
+        assert(nt.offsetSamples == -static_cast<int64_t>(shift));
+        assert(nt.isPolarityInverted);
+        assert(nt.verdict == qaudio::NullTestVerdict::BIT_IDENTICAL);
+        assert(nt.nullDepthDb < -95.0f);
+    }
+
+    // 11. Null test: broadband signal vs high-cut residual -> LOSSY_ARTIFACTS / structured diff
+    {
+        const int sr = 44100;
+        const size_t n = sr * 2;
+        std::vector<float> a(n), b(n);
+        for (size_t i = 0; i < n; ++i) {
+            float t = static_cast<float>(i) / sr;
+            float low = 0.5f * std::sin(2.0f * kPi * 1000.0f * t);
+            float high = 0.015f * std::sin(2.0f * kPi * 17500.0f * t);
+            a[i] = low + high;
+            b[i] = low; // missing 17.5 kHz band (~ -30 dB diff)
+        }
+        auto nt = qaudio::NullTestEngine::compareBuffers(
+            a, b, sr, 4096, qaudio::WindowType::HANN
+        );
+        std::cout << "[Test 11] Null High-cut depth=" << nt.nullDepthDb
+                  << " corr=" << nt.correlation
+                  << " verdict=" << static_cast<int>(nt.verdict) << "\n";
+        assert(nt.verdict == qaudio::NullTestVerdict::LOSSY_ARTIFACTS);
+        assert(nt.nullDepthDb < -25.0f && nt.nullDepthDb > -40.0f);
+        assert(nt.correlation > 0.99f);
     }
 
     std::cout << "All Q-Audio C++ DSP tests passed!\n";

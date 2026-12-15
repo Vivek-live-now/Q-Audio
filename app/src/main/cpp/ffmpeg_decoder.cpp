@@ -3,14 +3,17 @@
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
 #include <libavutil/dict.h>
 #include <libavutil/opt.h>
 #include <libavutil/samplefmt.h>
+#include <libswresample/swresample.h>
 }
 
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace qaudio {
@@ -219,6 +222,16 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     out.metadata.codecName = codec->name ? codec->name : "unknown";
     out.metadata.containerFormat = (fmtCtx->iformat && fmtCtx->iformat->name)
         ? fmtCtx->iformat->name : "unknown";
+    const char* sfmtName = av_get_sample_fmt_name(codecCtx->sample_fmt);
+    out.metadata.decodedSampleFormat = sfmtName ? sfmtName : "unknown";
+    struct stat stBuf {};
+    if (::fstat(dupFd, &stBuf) == 0 && stBuf.st_size > 0) {
+        out.metadata.fileSizeBytes = static_cast<int64_t>(stBuf.st_size);
+    } else {
+        off_t endSz = ::lseek(dupFd, 0, SEEK_END);
+        if (endSz > 0) out.metadata.fileSizeBytes = static_cast<int64_t>(endSz);
+        ::lseek(dupFd, 0, SEEK_SET);
+    }
     out.metadata.sampleRate = codecCtx->sample_rate;
     out.metadata.channels = codecCtx->ch_layout.nb_channels;
     out.metadata.bitRate = (stream->codecpar->bit_rate > 0)
@@ -322,10 +335,335 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     if (out.metadata.durationSeconds <= 0.0 && out.metadata.sampleRate > 0) {
         out.metadata.durationSeconds = static_cast<double>(totalSamples) / out.metadata.sampleRate;
     }
+    out.metadata.totalSamples = totalSamples;
     out.spectrogram = fft.finishStream();
     out.loudness = loudnessAnalyzer.finish();
     out.stereo = stereoAnalyzer.finish();
     return out;
+}
+
+namespace {
+
+class AudioMonoStream {
+public:
+    AudioMonoStream() = default;
+    ~AudioMonoStream() { close(); }
+
+    AudioMonoStream(const AudioMonoStream&) = delete;
+    AudioMonoStream& operator=(const AudioMonoStream&) = delete;
+
+    bool open(int fd, std::string& outError) {
+        close();
+        dupFd_ = ::dup(fd);
+        if (dupFd_ < 0) {
+            outError = "Failed to duplicate file descriptor.";
+            return false;
+        }
+        ::lseek(dupFd_, 0, SEEK_SET);
+        fdCtx_.fd = dupFd_;
+
+        uint8_t* avioBuf = static_cast<uint8_t*>(av_malloc(kAvioBufSize));
+        if (!avioBuf) {
+            outError = "Out of memory allocating AVIO buffer.";
+            close();
+            return false;
+        }
+        avioCtx_ = avio_alloc_context(
+            avioBuf, kAvioBufSize, 0, &fdCtx_, readFdPacket, nullptr, seekFdPacket
+        );
+        fmtCtx_ = avformat_alloc_context();
+        if (!avioCtx_ || !fmtCtx_) {
+            if (!avioCtx_) av_free(avioBuf);
+            outError = "Failed to initialize FFmpeg contexts.";
+            close();
+            return false;
+        }
+        fmtCtx_->pb = avioCtx_;
+        fmtCtx_->flags |= AVFMT_FLAG_CUSTOM_IO;
+
+        if (avformat_open_input(&fmtCtx_, nullptr, nullptr, nullptr) < 0 ||
+            avformat_find_stream_info(fmtCtx_, nullptr) < 0) {
+            outError = "Unsupported or unreadable audio file.";
+            close();
+            return false;
+        }
+
+        streamIdx_ = av_find_best_stream(fmtCtx_, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+        if (streamIdx_ < 0) {
+            outError = "No audio stream found.";
+            close();
+            return false;
+        }
+
+        AVStream* stream = fmtCtx_->streams[streamIdx_];
+        const AVCodec* codec = avcodec_find_decoder(stream->codecpar->codec_id);
+        if (!codec) {
+            outError = "No FFmpeg decoder available.";
+            close();
+            return false;
+        }
+
+        codecCtx_ = avcodec_alloc_context3(codec);
+        if (!codecCtx_ || avcodec_parameters_to_context(codecCtx_, stream->codecpar) < 0 ||
+            avcodec_open2(codecCtx_, codec, nullptr) < 0) {
+            outError = "Failed to open audio codec.";
+            close();
+            return false;
+        }
+
+        pkt_ = av_packet_alloc();
+        frame_ = av_frame_alloc();
+        if (!pkt_ || !frame_) {
+            outError = "Failed to allocate FFmpeg frame buffers.";
+            close();
+            return false;
+        }
+
+        sampleRate_ = codecCtx_->sample_rate;
+        if (fmtCtx_->duration > 0) {
+            durationSec_ = static_cast<double>(fmtCtx_->duration) / AV_TIME_BASE;
+        }
+        return true;
+    }
+
+    bool initResampler(int32_t targetSampleRate) {
+        AVChannelLayout outLayout = AV_CHANNEL_LAYOUT_MONO;
+        if (swr_alloc_set_opts2(
+                &swrCtx_,
+                &outLayout, AV_SAMPLE_FMT_FLT, targetSampleRate,
+                &codecCtx_->ch_layout, codecCtx_->sample_fmt, codecCtx_->sample_rate,
+                0, nullptr) < 0 || !swrCtx_ || swr_init(swrCtx_) < 0) {
+            return false;
+        }
+        return true;
+    }
+
+    // Appends decoded & resampled mono float samples into `out`. Returns false at clean EOF.
+    bool readMoreSamples(std::vector<float>& out, size_t minWanted) {
+        if (eof_) return false;
+        const size_t initialSize = out.size();
+
+        auto convertFrame = [&](AVFrame* f) {
+            int maxOut = std::max(64, swr_get_out_samples(swrCtx_, f ? f->nb_samples : 0));
+            scratch_.resize(static_cast<size_t>(maxOut));
+            uint8_t* outPtr[1] = { reinterpret_cast<uint8_t*>(scratch_.data()) };
+            int got = swr_convert(
+                swrCtx_, outPtr, maxOut,
+                f ? const_cast<const uint8_t**>(f->extended_data) : nullptr,
+                f ? f->nb_samples : 0
+            );
+            if (got > 0) {
+                out.insert(out.end(), scratch_.data(), scratch_.data() + got);
+            }
+        };
+
+        while (out.size() - initialSize < minWanted && !eof_) {
+            if (!flushingDecoder_) {
+                int r = av_read_frame(fmtCtx_, pkt_);
+                if (r < 0) {
+                    avcodec_send_packet(codecCtx_, nullptr);
+                    flushingDecoder_ = true;
+                } else {
+                    if (pkt_->stream_index == streamIdx_) {
+                        avcodec_send_packet(codecCtx_, pkt_);
+                    }
+                    av_packet_unref(pkt_);
+                }
+            }
+
+            while (avcodec_receive_frame(codecCtx_, frame_) >= 0) {
+                convertFrame(frame_);
+                av_frame_unref(frame_);
+            }
+
+            if (flushingDecoder_) {
+                size_t before = out.size();
+                convertFrame(nullptr);
+                if (out.size() == before) {
+                    eof_ = true;
+                }
+            }
+        }
+        return out.size() > initialSize;
+    }
+
+    int32_t sampleRate() const { return sampleRate_; }
+    double durationSeconds() const { return durationSec_; }
+
+    void close() {
+        if (swrCtx_) swr_free(&swrCtx_);
+        if (frame_) av_frame_free(&frame_);
+        if (pkt_) av_packet_free(&pkt_);
+        if (codecCtx_) avcodec_free_context(&codecCtx_);
+        if (fmtCtx_) avformat_close_input(&fmtCtx_);
+        if (avioCtx_) {
+            av_freep(&avioCtx_->buffer);
+            avio_context_free(&avioCtx_);
+        }
+        if (dupFd_ >= 0) {
+            ::close(dupFd_);
+            dupFd_ = -1;
+        }
+    }
+
+private:
+    int dupFd_ = -1;
+    FdContext fdCtx_{-1};
+    AVIOContext* avioCtx_ = nullptr;
+    AVFormatContext* fmtCtx_ = nullptr;
+    AVCodecContext* codecCtx_ = nullptr;
+    SwrContext* swrCtx_ = nullptr;
+    AVPacket* pkt_ = nullptr;
+    AVFrame* frame_ = nullptr;
+    int streamIdx_ = -1;
+    int32_t sampleRate_ = 0;
+    double durationSec_ = 0.0;
+    bool flushingDecoder_ = false;
+    bool eof_ = false;
+    std::vector<float> scratch_;
+};
+
+} // namespace
+
+NullTestReport FfmpegDecoder::compareFds(
+    int fdA,
+    int fdB,
+    int32_t fftSize,
+    WindowType windowType
+) const {
+    NullTestReport report;
+
+    int32_t targetSr = 44100;
+    double estDur = 0.0;
+    AlignmentResult align;
+
+    // Pass 1: probe sample rates & capture up to 30 seconds lead-in for alignment
+    {
+        AudioMonoStream streamA;
+        AudioMonoStream streamB;
+        std::string err;
+        if (!streamA.open(fdA, err)) {
+            report.error = "File A: " + err;
+            return report;
+        }
+        if (!streamB.open(fdB, err)) {
+            report.error = "File B: " + err;
+            return report;
+        }
+
+        targetSr = std::max(streamA.sampleRate(), streamB.sampleRate());
+        if (targetSr <= 0) targetSr = 44100;
+        estDur = std::min(streamA.durationSeconds(), streamB.durationSeconds());
+
+        if (!streamA.initResampler(targetSr) || !streamB.initResampler(targetSr)) {
+            report.error = "Failed to initialize audio resampler.";
+            return report;
+        }
+
+        const size_t leadTargetSamples = static_cast<size_t>(targetSr) * 30;
+        std::vector<float> leadA;
+        std::vector<float> leadB;
+        leadA.reserve(leadTargetSamples + 16384);
+        leadB.reserve(leadTargetSamples + 16384);
+
+        while (leadA.size() < leadTargetSamples && streamA.readMoreSamples(leadA, 16384)) {}
+        while (leadB.size() < leadTargetSamples && streamB.readMoreSamples(leadB, 16384)) {}
+        if (leadA.size() > leadTargetSamples) leadA.resize(leadTargetSamples);
+        if (leadB.size() > leadTargetSamples) leadB.resize(leadTargetSamples);
+
+        align = NullTestEngine::findBestAlignment(leadA, leadB, targetSr);
+    }
+
+    // Pass 2: stream aligned tracks into NullTestSession
+    {
+        AudioMonoStream streamA;
+        AudioMonoStream streamB;
+        std::string err;
+        if (!streamA.open(fdA, err) || !streamB.open(fdB, err)) {
+            report.error = "Failed to reopen audio streams for difference pass.";
+            return report;
+        }
+        if (!streamA.initResampler(targetSr) || !streamB.initResampler(targetSr)) {
+            report.error = "Failed to initialize resampler for difference pass.";
+            return report;
+        }
+
+        const uint64_t skipA = static_cast<uint64_t>(std::max<int64_t>(0, align.lagSamples));
+        const uint64_t skipB = static_cast<uint64_t>(std::max<int64_t>(0, -align.lagSamples));
+        const double offsetSec = static_cast<double>(std::max(skipA, skipB)) / targetSr;
+        const double overlapEst = std::max(0.0, estDur - offsetSec);
+
+        NullTestSession session;
+        session.begin(targetSr, overlapEst, fftSize, windowType, align);
+
+        std::vector<float> bufA;
+        std::vector<float> bufB;
+        size_t posA = 0;
+        size_t posB = 0;
+        uint64_t skippedA = 0;
+        uint64_t skippedB = 0;
+        bool eofA = false;
+        bool eofB = false;
+
+        auto discardSkipped = [](
+            AudioMonoStream& stream,
+            std::vector<float>& buf,
+            size_t& pos,
+            uint64_t targetSkip,
+            uint64_t& skipped,
+            bool& eof
+        ) {
+            while (skipped < targetSkip && !eof) {
+                if (pos >= buf.size()) {
+                    buf.clear();
+                    pos = 0;
+                    if (!stream.readMoreSamples(buf, 16384)) {
+                        eof = true;
+                        break;
+                    }
+                }
+                size_t avail = buf.size() - pos;
+                size_t take = static_cast<size_t>(std::min<uint64_t>(avail, targetSkip - skipped));
+                pos += take;
+                skipped += take;
+            }
+        };
+
+        discardSkipped(streamA, bufA, posA, skipA, skippedA, eofA);
+        discardSkipped(streamB, bufB, posB, skipB, skippedB, eofB);
+
+        while (!eofA && !eofB) {
+            if (posA >= bufA.size()) {
+                bufA.clear();
+                posA = 0;
+                if (!streamA.readMoreSamples(bufA, 16384)) {
+                    eofA = true;
+                    break;
+                }
+            }
+            if (posB >= bufB.size()) {
+                bufB.clear();
+                posB = 0;
+                if (!streamB.readMoreSamples(bufB, 16384)) {
+                    eofB = true;
+                    break;
+                }
+            }
+
+            size_t availA = bufA.size() - posA;
+            size_t availB = bufB.size() - posB;
+            size_t n = std::min(availA, availB);
+            if (n > 0) {
+                session.pushAlignedSamples(bufA.data() + posA, bufB.data() + posB, n);
+                posA += n;
+                posB += n;
+            }
+        }
+
+        report = session.finish();
+    }
+
+    return report;
 }
 
 } // namespace qaudio

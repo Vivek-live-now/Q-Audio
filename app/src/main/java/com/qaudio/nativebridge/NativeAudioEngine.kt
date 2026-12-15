@@ -54,10 +54,101 @@ class NativeAnalysisResult(
     val isFakeStereo: Boolean,
     val isPhaseInverted: Boolean,
     val stereoStatusLabel: String,
-    val vectorscopePoints: FloatArray
+    val vectorscopePoints: FloatArray,
+    val decodedSampleFormat: String = "",
+    val fileSizeBytes: Long = 0L,
+    val totalSamples: Long = 0L,
+    val ch1PeakDbfs: Float = -120f,
+    val ch1RmsDbfs: Float = -120f,
+    val ch1DrScore: Int = 0,
+    val ch2PeakDbfs: Float = -120f,
+    val ch2RmsDbfs: Float = -120f,
+    val ch2DrScore: Int = 0
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)
+}
+
+enum class NullTestVerdict(val code: Int, val label: String) {
+    BIT_IDENTICAL(0, "BIT IDENTICAL"),
+    NEAR_IDENTICAL(1, "NEAR IDENTICAL"),
+    LOSSY_ARTIFACTS(2, "LOSSY ARTIFACTS"),
+    DIFFERENT_MASTER(3, "DIFFERENT MASTER"),
+    INCONCLUSIVE(4, "INCONCLUSIVE");
+
+    companion object {
+        fun fromCode(code: Int): NullTestVerdict =
+            entries.firstOrNull { it.code == code } ?: INCONCLUSIVE
+    }
+}
+
+class NativeNullTestResult(
+    val error: String,
+    val verdictCode: Int,
+    val targetSampleRate: Int,
+    val overlapDurationSeconds: Double,
+    val offsetMs: Double,
+    val offsetSamples: Long,
+    val isPolarityInverted: Boolean,
+    val gainDiffDb: Float,
+    val correlation: Float,
+    val residualPeakDbfs: Float,
+    val residualRmsDbfs: Float,
+    val nullDepthDb: Float,
+    val refRmsDbfs: Float,
+    val explanation: String,
+    val timeColumns: Int,
+    val freqBins: Int,
+    val maxFreqHz: Float,
+    val diffSpectrogramDb: FloatArray,
+    val diffMeanSpectrumDb: FloatArray,
+    val diffPeakSpectrumDb: FloatArray
+) {
+    val verdict: NullTestVerdict
+        get() = NullTestVerdict.fromCode(verdictCode)
+
+    fun asSpectralAnalysisResult(): NativeAnalysisResult = NativeAnalysisResult(
+        error = error,
+        codecName = "NULL",
+        containerFormat = "DIFF",
+        encoderTag = "",
+        sampleRate = targetSampleRate,
+        channels = 1,
+        containerBits = 32,
+        durationSeconds = overlapDurationSeconds,
+        bitRate = 0L,
+        isLosslessCodec = true,
+        verdictCode = ForensicVerdict.INCONCLUSIVE.code,
+        effectiveBits = 32,
+        isFake24Bit = false,
+        bitActivity = FloatArray(32),
+        timeColumns = timeColumns,
+        freqBins = freqBins,
+        maxFreqHz = maxFreqHz,
+        detectedCutoffHz = 0f,
+        confidence = 1f,
+        explanation = explanation,
+        spectrogramDb = diffSpectrogramDb,
+        meanSpectrumDb = diffMeanSpectrumDb,
+        peakSpectrumDb = diffPeakSpectrumDb,
+        integratedLufs = -70f,
+        maxShortTermLufs = -70f,
+        loudnessRangeLu = 0f,
+        truePeakDbtp = residualPeakDbfs,
+        samplePeakDbfs = residualPeakDbfs,
+        rmsDbfs = residualRmsDbfs,
+        crestFactorDb = 0f,
+        drScore = 0,
+        clippedSamples = 0,
+        stereoCorrelation = correlation,
+        minStereoCorrelation = correlation,
+        midSideRatioDb = 0f,
+        stereoBalanceDb = gainDiffDb,
+        isFakeStereo = false,
+        isPhaseInverted = isPolarityInverted,
+        stereoStatusLabel = verdict.label,
+        vectorscopePoints = FloatArray(0)
+    )
 }
 
 object NativeAudioEngine {
@@ -71,4 +162,11 @@ object NativeAudioEngine {
         windowType: Int,
         channelMode: Int = 0
     ): NativeAnalysisResult
+
+    external fun compareFds(
+        fdA: Int,
+        fdB: Int,
+        fftSize: Int,
+        windowType: Int
+    ): NativeNullTestResult
 }

@@ -217,13 +217,51 @@ fun MetadataPanel(
         colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetaRow("Container", result.containerFormat)
-            MetaRow("Codec", result.codecName)
-            MetaRow("Channels", "${result.channels}")
-            MetaRow("Duration", String.format(Locale.US, "%.1f sec", result.durationSeconds))
+            MetaRow("Codec / Container", "${result.codecName.uppercase(Locale.US)} / ${result.containerFormat}")
+            MetaRow("Decoded Format", result.decodedSampleFormat.ifBlank { "unknown" })
+            MetaRow(
+                "Sample Rate / Nyquist",
+                String.format(
+                    Locale.US,
+                    "%d Hz / %.1f kHz",
+                    result.sampleRate,
+                    (result.sampleRate / 2f) / 1000f
+                )
+            )
+            MetaRow("Bit Depth", "${result.containerBits}-bit (eff ${result.effectiveBits}-bit)")
+            MetaRow("Channels", if (result.channels == 2) "2 (Stereo)" else "${result.channels}")
+            MetaRow("Duration", formatDuration(result.durationSeconds))
+            MetaRow("File Size", formatFileSize(result.fileSizeBytes))
+            MetaRow("Total Samples", formatSampleCount(result.totalSamples))
             MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless")
             MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" })
         }
+    }
+}
+
+private fun formatDuration(seconds: Double): String {
+    val total = seconds.toInt().coerceAtLeast(0)
+    val mins = total / 60
+    val secs = total % 60
+    return String.format(Locale.US, "%d:%02d", mins, secs)
+}
+
+private fun formatFileSize(bytes: Long): String {
+    if (bytes <= 0L) return "Unknown"
+    val mb = bytes / (1024.0 * 1024.0)
+    return if (mb >= 1.0) {
+        String.format(Locale.US, "%.1f MB", mb)
+    } else {
+        String.format(Locale.US, "%.0f KB", bytes / 1024.0)
+    }
+}
+
+private fun formatSampleCount(samples: Long): String {
+    if (samples <= 0L) return "0"
+    return when {
+        samples >= 1_000_000L -> String.format(Locale.US, "%.1fM", samples / 1_000_000.0)
+        samples >= 1_000L -> String.format(Locale.US, "%.1fK", samples / 1_000.0)
+        else -> "$samples"
     }
 }
 

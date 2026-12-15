@@ -156,13 +156,13 @@ fun SpectrogramCanvas(
         dbFloor,
         palette
     ) {
-        buildSpectrogramBitmap(
+        buildAndroidSpectrogramBitmap(
             cols = result.timeColumns,
             bins = result.freqBins,
             magnitudesDb = result.spectrogramDb,
             dbFloor = dbFloor,
             palette = palette
-        )
+        )?.asImageBitmap()
     }
 
     val revealProgress = remember(result) { Animatable(0f) }
@@ -565,7 +565,7 @@ fun SpectrogramCanvas(
     }
 }
 
-private fun buildFrequencyTicks(maxFreqHz: Float): List<Float> {
+internal fun buildFrequencyTicks(maxFreqHz: Float): List<Float> {
     if (maxFreqHz <= 0f) return listOf(0f)
     val step = when {
         maxFreqHz <= 26000f -> 2000f
@@ -644,13 +644,20 @@ private fun spekColor(t: Float): Int {
     return (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
 }
 
-private fun buildSpectrogramBitmap(
+internal fun paletteColorInt(norm: Float, palette: SpectrogramPalette): Int =
+    if (palette == SpectrogramPalette.SPEK) {
+        spekColor(norm)
+    } else {
+        interpolateStops(norm, stopsForPalette(palette))
+    }
+
+internal fun buildAndroidSpectrogramBitmap(
     cols: Int,
     bins: Int,
     magnitudesDb: FloatArray,
     dbFloor: Float,
     palette: SpectrogramPalette
-): ImageBitmap? {
+): android.graphics.Bitmap? {
     if (cols <= 0 || bins <= 0 || magnitudesDb.size < cols * bins) return null
     val pixels = IntArray(cols * bins)
     val range = (0f - dbFloor).coerceAtLeast(10f)
@@ -669,13 +676,12 @@ private fun buildSpectrogramBitmap(
         }
     }
 
-    val bmp = android.graphics.Bitmap.createBitmap(
+    return android.graphics.Bitmap.createBitmap(
         pixels,
         cols,
         bins,
         android.graphics.Bitmap.Config.ARGB_8888
     )
-    return bmp.asImageBitmap()
 }
 
 private fun interpolateStops(t: Float, stops: List<ColorStop>): Int {

@@ -23,12 +23,15 @@ enum class ForensicVerdict {
 struct AudioMetadata {
     std::string codecName;
     std::string containerFormat;
+    std::string decodedSampleFormat;
     std::string encoderTag;
     int32_t sampleRate = 0;
     int32_t channels = 0;
     int32_t containerBits = 0;
     double durationSeconds = 0.0;
     int64_t bitRate = 0;
+    int64_t fileSizeBytes = 0;
+    uint64_t totalSamples = 0;
     bool isLosslessCodec = false;
 };
 
@@ -69,6 +72,12 @@ struct LoudnessStats {
     float crestFactorDb = 0.0f;
     int32_t drScore = 0;
     int32_t clippedSamples = 0;
+    float ch1PeakDbfs = -120.0f;
+    float ch1RmsDbfs = -120.0f;
+    int32_t ch1DrScore = 0;
+    float ch2PeakDbfs = -120.0f;
+    float ch2RmsDbfs = -120.0f;
+    int32_t ch2DrScore = 0;
 };
 
 struct StereoStats {
@@ -90,6 +99,32 @@ struct AnalysisReport {
     SpectrogramData spectrogram;
     LoudnessStats loudness;
     StereoStats stereo;
+};
+
+enum class NullTestVerdict {
+    BIT_IDENTICAL = 0,
+    NEAR_IDENTICAL = 1,
+    LOSSY_ARTIFACTS = 2,
+    DIFFERENT_MASTER = 3,
+    INCONCLUSIVE = 4
+};
+
+struct NullTestReport {
+    NullTestVerdict verdict = NullTestVerdict::INCONCLUSIVE;
+    int32_t targetSampleRate = 0;
+    double overlapDurationSeconds = 0.0;
+    double offsetMs = 0.0;
+    int64_t offsetSamples = 0;
+    bool isPolarityInverted = false;
+    float gainDiffDb = 0.0f;
+    float correlation = 0.0f;
+    float residualPeakDbfs = -120.0f;
+    float residualRmsDbfs = -120.0f;
+    float nullDepthDb = 0.0f;
+    float refRmsDbfs = -120.0f;
+    std::string explanation;
+    SpectrogramData diffSpectrogram;
+    std::string error;
 };
 
 } // namespace qaudio

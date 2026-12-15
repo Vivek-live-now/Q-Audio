@@ -31,6 +31,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
@@ -50,10 +51,13 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -80,6 +84,7 @@ import com.qaudio.ui.InspectViewModel
 import com.qaudio.ui.components.BitDepthView
 import com.qaudio.ui.components.LoudnessView
 import com.qaudio.ui.components.MetadataPanel
+import com.qaudio.ui.components.NullTestDialog
 import com.qaudio.ui.components.SpectrogramCanvas
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.components.SpectrumRtaView
@@ -97,6 +102,17 @@ fun InspectScreen(viewModel: InspectViewModel) {
     val settings by viewModel.settings.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     val playbackProgress by viewModel.playbackProgress.collectAsState()
+    val nullTestState by viewModel.nullTestState.collectAsState()
+    val statusMessage by viewModel.statusMessage.collectAsState()
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    LaunchedEffect(statusMessage) {
+        val msg = statusMessage
+        if (msg != null) {
+            snackbarHostState.showSnackbar(msg)
+            viewModel.clearStatusMessage()
+        }
+    }
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showLabSheet by remember { mutableStateOf(false) }
@@ -111,6 +127,14 @@ fun InspectScreen(viewModel: InspectViewModel) {
     ) { uris ->
         if (uris.isNotEmpty()) {
             viewModel.analyzeUris(context, uris)
+        }
+    }
+
+    val nullTestPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            viewModel.runNullTest(context, uri)
         }
     }
 
@@ -227,6 +251,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
     } else {
         Scaffold(
             containerColor = QAudioColors.SurfaceGraphite,
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 TopAppBar(
                     title = {
@@ -335,7 +360,10 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 queueIndex = state.queueIndex,
                                 queueTotal = state.queueTotal,
                                 onPreviousTrack = { viewModel.previousTrack(context) },
-                                onNextTrack = { viewModel.nextTrack(context) }
+                                onNextTrack = { viewModel.nextTrack(context) },
+                                onCompareNullTest = {
+                                    nullTestPicker.launch(arrayOf("audio/*", "*/*"))
+                                }
                             )
 
                             val tabs = listOf("Spectro", "RTA", "LUFS", "Stereo", "Bits")
@@ -358,14 +386,50 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             }
 
                             when (selectedTab) {
-                                0 -> SpectrogramCanvas(
-                                    result = state.result,
-                                    dbFloor = settings.dbFloor,
-                                    palette = settings.palette,
-                                    playbackProgress = playbackProgress,
-                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
-                                    isFullScreen = false
-                                )
+                                0 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            val channelOptions = if (state.result.channels >= 2) {
+                                                listOf(0 to "Mix", 1 to "Ch 1", 2 to "Ch 2")
+                                            } else {
+                                                listOf(0 to "Mono")
+                                            }
+                                            channelOptions.forEach { (mode, label) ->
+                                                FilterChip(
+                                                    selected = settings.channelMode == mode,
+                                                    onClick = {
+                                                        viewModel.updateSettings(context) {
+                                                            it.copy(channelMode = mode)
+                                                        }
+                                                    },
+                                                    label = { Text(label, fontSize = 11.sp) }
+                                                )
+                                            }
+                                        }
+                                        IconButton(
+                                            onClick = { viewModel.exportSpectrogramPng(context) },
+                                            modifier = Modifier.size(36.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = "Export Spectrogram PNG",
+                                                tint = QAudioColors.LabCyan
+                                            )
+                                        }
+                                    }
+                                    SpectrogramCanvas(
+                                        result = state.result,
+                                        dbFloor = settings.dbFloor,
+                                        palette = settings.palette,
+                                        playbackProgress = playbackProgress,
+                                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+                                        isFullScreen = false
+                                    )
+                                }
                                 1 -> SpectrumRtaView(
                                     result = state.result,
                                     dbFloor = settings.dbFloor
@@ -496,6 +560,14 @@ fun InspectScreen(viewModel: InspectViewModel) {
             }
         }
     }
+
+    NullTestDialog(
+        state = nullTestState,
+        dbFloor = settings.dbFloor,
+        palette = settings.palette,
+        onPickAnotherFile = { nullTestPicker.launch(arrayOf("audio/*", "*/*")) },
+        onDismiss = { viewModel.clearNullTest() }
+    )
 }
 
 @Composable

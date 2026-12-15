@@ -2,6 +2,7 @@ package com.qaudio.ui.components
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Card
@@ -49,6 +51,7 @@ fun VerdictCard(
     queueTotal: Int = 1,
     onPreviousTrack: (() -> Unit)? = null,
     onNextTrack: (() -> Unit)? = null,
+    onCompareNullTest: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val statusColor = when (result.verdict) {
@@ -182,6 +185,33 @@ fun VerdictCard(
                     label = "CODEC",
                     value = result.codecName.uppercase(Locale.US)
                 )
+            }
+
+            if (onCompareNullTest != null) {
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(QAudioColors.LabCyan.copy(alpha = 0.12f))
+                        .clickable { onCompareNullTest() }
+                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.CompareArrows,
+                        contentDescription = null,
+                        tint = QAudioColors.LabCyan,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Compare with another file (Null Test)",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = QAudioColors.LabCyan
+                    )
+                }
             }
         }
     }

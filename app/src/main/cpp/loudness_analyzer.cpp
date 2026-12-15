@@ -30,10 +30,19 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     curDrPeakR_ = 0.0f;
     drRmsList_.clear();
     drPeakList_.clear();
+    drRmsListL_.clear();
+    drPeakListL_.clear();
+    drRmsListR_.clear();
+    drPeakListR_.clear();
 
     totalSqSum_ = 0.0;
     totalSampleCount_ = 0;
+    totalSqSumL_ = 0.0;
+    totalSqSumR_ = 0.0;
+    totalFrames_ = 0;
     maxSamplePeak_ = 0.0f;
+    maxSamplePeakL_ = 0.0f;
+    maxSamplePeakR_ = 0.0f;
     maxTruePeak_ = 0.0f;
     clippedSamples_ = 0;
 
@@ -115,6 +124,8 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
 
         float absL = std::abs(l);
         float absR = std::abs(r);
+        if (absL > maxSamplePeakL_) maxSamplePeakL_ = absL;
+        if (stereo && absR > maxSamplePeakR_) maxSamplePeakR_ = absR;
         if (absL > maxSamplePeak_) maxSamplePeak_ = absL;
         if (stereo && absR > maxSamplePeak_) maxSamplePeak_ = absR;
         if (absL >= 0.9999f) clippedSamples_++;
@@ -125,9 +136,12 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             updateTruePeak(r, histR_);
         }
 
+        totalSqSumL_ += static_cast<double>(l) * l;
         totalSqSum_ += static_cast<double>(l) * l;
         totalSampleCount_++;
+        totalFrames_++;
         if (stereo) {
+            totalSqSumR_ += static_cast<double>(r) * r;
             totalSqSum_ += static_cast<double>(r) * r;
             totalSampleCount_++;
         }
@@ -162,11 +176,17 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
         curDrSamples_++;
 
         if (curDrSamples_ >= drBlockSamples_) {
-            drRmsList_.push_back(std::sqrt(2.0 * curDrSqL_ / static_cast<double>(curDrSamples_)));
+            double rmsL = std::sqrt(2.0 * curDrSqL_ / static_cast<double>(curDrSamples_));
+            drRmsList_.push_back(rmsL);
             drPeakList_.push_back(curDrPeakL_);
+            drRmsListL_.push_back(rmsL);
+            drPeakListL_.push_back(curDrPeakL_);
             if (stereo) {
-                drRmsList_.push_back(std::sqrt(2.0 * curDrSqR_ / static_cast<double>(curDrSamples_)));
+                double rmsR = std::sqrt(2.0 * curDrSqR_ / static_cast<double>(curDrSamples_));
+                drRmsList_.push_back(rmsR);
                 drPeakList_.push_back(curDrPeakR_);
+                drRmsListR_.push_back(rmsR);
+                drPeakListR_.push_back(curDrPeakR_);
             }
             curDrSamples_ = 0;
             curDrSqL_ = 0.0;
@@ -175,6 +195,35 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             curDrPeakR_ = 0.0f;
         }
     }
+}
+
+int32_t LoudnessAnalyzer::computeDrScore(
+    const std::vector<double>& rmsList,
+    const std::vector<float>& peakList,
+    float fallbackCrestDb
+) {
+    if (!rmsList.empty() && peakList.size() == rmsList.size()) {
+        std::vector<double> sortedRms = rmsList;
+        std::vector<float> sortedPeaks = peakList;
+        std::sort(sortedRms.begin(), sortedRms.end(), std::greater<double>());
+        std::sort(sortedPeaks.begin(), sortedPeaks.end(), std::greater<float>());
+
+        size_t topCount = std::max<size_t>(1, sortedRms.size() / 5);
+        double sqMean = 0.0;
+        for (size_t i = 0; i < topCount; ++i) {
+            sqMean += sortedRms[i] * sortedRms[i];
+        }
+        double top20Rms = std::sqrt(sqMean / static_cast<double>(topCount));
+        float refPeak = (sortedPeaks.size() >= 2) ? sortedPeaks[1] : sortedPeaks[0];
+        if (top20Rms > 1e-9 && refPeak > 1e-9) {
+            double drDb = 20.0 * std::log10(static_cast<double>(refPeak) / top20Rms);
+            return std::clamp(static_cast<int32_t>(std::llround(drDb)), 0, 30);
+        }
+    }
+    if (fallbackCrestDb > 0.0f) {
+        return std::clamp(static_cast<int32_t>(std::llround(fallbackCrestDb)), 0, 30);
+    }
+    return 0;
 }
 
 LoudnessStats LoudnessAnalyzer::finish() const {
@@ -195,6 +244,26 @@ LoudnessStats LoudnessAnalyzer::finish() const {
     double rmsLin = std::sqrt(totalSqSum_ / static_cast<double>(totalSampleCount_));
     out.rmsDbfs = toDb(rmsLin, -120.0);
     out.crestFactorDb = std::max(0.0f, out.samplePeakDbfs - out.rmsDbfs);
+
+    if (totalFrames_ > 0) {
+        out.ch1PeakDbfs = toDb(maxSamplePeakL_, -120.0);
+        double rmsL = std::sqrt(totalSqSumL_ / static_cast<double>(totalFrames_));
+        out.ch1RmsDbfs = toDb(rmsL, -120.0);
+        float crestL = std::max(0.0f, out.ch1PeakDbfs - out.ch1RmsDbfs);
+        out.ch1DrScore = computeDrScore(drRmsListL_, drPeakListL_, (rmsL > 1e-9 && maxSamplePeakL_ > 1e-9) ? crestL : 0.0f);
+
+        if (channels_ >= 2) {
+            out.ch2PeakDbfs = toDb(maxSamplePeakR_, -120.0);
+            double rmsR = std::sqrt(totalSqSumR_ / static_cast<double>(totalFrames_));
+            out.ch2RmsDbfs = toDb(rmsR, -120.0);
+            float crestR = std::max(0.0f, out.ch2PeakDbfs - out.ch2RmsDbfs);
+            out.ch2DrScore = computeDrScore(drRmsListR_, drPeakListR_, (rmsR > 1e-9 && maxSamplePeakR_ > 1e-9) ? crestR : 0.0f);
+        } else {
+            out.ch2PeakDbfs = out.ch1PeakDbfs;
+            out.ch2RmsDbfs = out.ch1RmsDbfs;
+            out.ch2DrScore = out.ch1DrScore;
+        }
+    }
 
     // BS.1770-4 Integrated LUFS (400 ms sliding blocks = 4 x 100 ms sub-blocks)
     if (subEnergies_.size() >= 4) {
@@ -275,26 +344,11 @@ LoudnessStats LoudnessAnalyzer::finish() const {
     }
 
     // Dynamic Range (DR) score
-    if (!drRmsList_.empty() && drPeakList_.size() == drRmsList_.size()) {
-        std::vector<double> sortedRms = drRmsList_;
-        std::vector<float> sortedPeaks = drPeakList_;
-        std::sort(sortedRms.begin(), sortedRms.end(), std::greater<double>());
-        std::sort(sortedPeaks.begin(), sortedPeaks.end(), std::greater<float>());
-
-        size_t topCount = std::max<size_t>(1, sortedRms.size() / 5);
-        double sqMean = 0.0;
-        for (size_t i = 0; i < topCount; ++i) {
-            sqMean += sortedRms[i] * sortedRms[i];
-        }
-        double top20Rms = std::sqrt(sqMean / static_cast<double>(topCount));
-        float refPeak = (sortedPeaks.size() >= 2) ? sortedPeaks[1] : sortedPeaks[0];
-        if (top20Rms > 1e-9 && refPeak > 1e-9) {
-            double drDb = 20.0 * std::log10(static_cast<double>(refPeak) / top20Rms);
-            out.drScore = std::clamp(static_cast<int32_t>(std::llround(drDb)), 0, 30);
-        }
-    } else if (rmsLin > 1e-9 && maxSamplePeak_ > 1e-9) {
-        out.drScore = std::clamp(static_cast<int32_t>(std::llround(out.crestFactorDb)), 0, 30);
-    }
+    out.drScore = computeDrScore(
+        drRmsList_,
+        drPeakList_,
+        (rmsLin > 1e-9 && maxSamplePeak_ > 1e-9) ? out.crestFactorDb : 0.0f
+    );
 
     return out;
 }

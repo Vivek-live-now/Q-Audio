@@ -16,6 +16,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -168,6 +169,38 @@ fun LoudnessView(
                     value = "${result.clippedSamples}",
                     valueColor = if (result.clippedSamples > 0) QAudioColors.StatusDanger else QAudioColors.LabTeal
                 )
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = QAudioColors.GridLine
+                )
+                Text(
+                    text = "Per-channel Stats",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QAudioColors.LabCyan
+                )
+                LoudnessRow(
+                    label = if (result.channels >= 2) "Ch 1 (Left)" else "Channel 1",
+                    value = String.format(
+                        Locale.US,
+                        "P %.1f / R %.1f / DR%d",
+                        result.ch1PeakDbfs,
+                        result.ch1RmsDbfs,
+                        result.ch1DrScore
+                    )
+                )
+                if (result.channels >= 2) {
+                    LoudnessRow(
+                        label = "Ch 2 (Right)",
+                        value = String.format(
+                            Locale.US,
+                            "P %.1f / R %.1f / DR%d",
+                            result.ch2PeakDbfs,
+                            result.ch2RmsDbfs,
+                            result.ch2DrScore
+                        )
+                    )
+                }
             }
         }
     }

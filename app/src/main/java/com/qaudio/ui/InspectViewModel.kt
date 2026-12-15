@@ -12,7 +12,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeAudioEngine
+import com.qaudio.nativebridge.NativeNullTestResult
 import com.qaudio.ui.components.SpectrogramPalette
+import com.qaudio.ui.export.SpectrogramExporter
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -42,6 +44,17 @@ sealed interface InspectUiState {
     data class Error(val message: String) : InspectUiState
 }
 
+sealed interface NullTestUiState {
+    data object Idle : NullTestUiState
+    data class Loading(val fileNameA: String, val fileNameB: String) : NullTestUiState
+    data class Success(
+        val fileNameA: String,
+        val fileNameB: String,
+        val result: NativeNullTestResult
+    ) : NullTestUiState
+    data class Error(val message: String) : NullTestUiState
+}
+
 data class LabSettings(
     val fftSize: Int = 8192,
     val windowType: Int = 0, // 0 = Hann, 1 = Blackman-Harris
@@ -69,6 +82,12 @@ class InspectViewModel : ViewModel() {
 
     private val _playbackProgress = MutableStateFlow(0f)
     val playbackProgress: StateFlow<Float> = _playbackProgress.asStateFlow()
+
+    private val _nullTestState = MutableStateFlow<NullTestUiState>(NullTestUiState.Idle)
+    val nullTestState: StateFlow<NullTestUiState> = _nullTestState.asStateFlow()
+
+    private val _statusMessage = MutableStateFlow<String?>(null)
+    val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     private var queueUris: List<Uri> = emptyList()
     private var queueIndex: Int = 0
@@ -254,6 +273,70 @@ class InspectViewModel : ViewModel() {
             }
         }
         return uri.lastPathSegment ?: "Audio Track"
+    }
+
+    fun clearStatusMessage() {
+        _statusMessage.value = null
+    }
+
+    fun clearNullTest() {
+        _nullTestState.value = NullTestUiState.Idle
+    }
+
+    fun runNullTest(context: Context, uriB: Uri) {
+        val uriA = lastUri ?: return
+        val appCtx = context.applicationContext
+        val nameA = (uiState.value as? InspectUiState.Success)?.fileName ?: resolveFileName(appCtx, uriA)
+        val nameB = resolveFileName(appCtx, uriB)
+        _nullTestState.value = NullTestUiState.Loading(nameA, nameB)
+
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val pfdA = appCtx.contentResolver.openFileDescriptor(uriA, "r")
+                val pfdB = appCtx.contentResolver.openFileDescriptor(uriB, "r")
+                if (pfdA == null || pfdB == null) {
+                    pfdA?.close()
+                    pfdB?.close()
+                    _nullTestState.value = NullTestUiState.Error("Unable to open one of the selected files.")
+                    return@launch
+                }
+                val current = _settings.value
+                val res = pfdA.use { a ->
+                    pfdB.use { b ->
+                        NativeAudioEngine.compareFds(
+                            fdA = a.fd,
+                            fdB = b.fd,
+                            fftSize = current.fftSize,
+                            windowType = current.windowType
+                        )
+                    }
+                }
+                if (res.error.isNotBlank()) {
+                    _nullTestState.value = NullTestUiState.Error(res.error)
+                } else {
+                    _nullTestState.value = NullTestUiState.Success(nameA, nameB, res)
+                }
+            } catch (t: Throwable) {
+                _nullTestState.value = NullTestUiState.Error(t.message ?: "Null test comparison failed.")
+            }
+        }
+    }
+
+    fun exportSpectrogramPng(context: Context) {
+        val success = _uiState.value as? InspectUiState.Success ?: return
+        val appCtx = context.applicationContext
+        val current = _settings.value
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = SpectrogramExporter.exportPng(
+                context = appCtx,
+                fileName = success.fileName,
+                trackTitle = success.trackTitle,
+                result = success.result,
+                dbFloor = current.dbFloor,
+                palette = current.palette
+            )
+            _statusMessage.value = res.getOrElse { "Export failed: ${it.message ?: "unknown error"}" }
+        }
     }
 
     override fun onCleared() {

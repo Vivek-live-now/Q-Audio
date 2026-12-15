@@ -31,7 +31,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "<init>",
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
-        "FFFFFFFIIFFFFZZLjava/lang/String;[F)V"
+        "FFFFFFFIIFFFFZZLjava/lang/String;[F"
+        "Ljava/lang/String;JJFFIFFI)V"
     );
 
     auto makeStr = [&](const std::string& s) {
@@ -56,7 +57,12 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             1.0f, 1.0f, 0.0f, 0.0f,
             JNI_FALSE, JNI_FALSE,
             makeStr(""),
-            env->NewFloatArray(0)
+            env->NewFloatArray(0),
+            makeStr(""),
+            static_cast<jlong>(0),
+            static_cast<jlong>(0),
+            -120.0f, -120.0f, 0,
+            -120.0f, -120.0f, 0
         );
     }
 
@@ -132,6 +138,75 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         st.isFakeStereo ? JNI_TRUE : JNI_FALSE,
         st.isPhaseInverted ? JNI_TRUE : JNI_FALSE,
         makeStr(st.statusLabel),
-        toFloatArray(st.vectorscopePoints)
+        toFloatArray(st.vectorscopePoints),
+        makeStr(decoded.metadata.decodedSampleFormat),
+        static_cast<jlong>(decoded.metadata.fileSizeBytes),
+        static_cast<jlong>(decoded.metadata.totalSamples),
+        l.ch1PeakDbfs,
+        l.ch1RmsDbfs,
+        l.ch1DrScore,
+        l.ch2PeakDbfs,
+        l.ch2RmsDbfs,
+        l.ch2DrScore
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_qaudio_nativebridge_NativeAudioEngine_compareFds(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jint fdA,
+    jint fdB,
+    jint fftSize,
+    jint windowType
+) {
+    qaudio::WindowType win = (windowType == 1)
+        ? qaudio::WindowType::BLACKMAN_HARRIS
+        : qaudio::WindowType::HANN;
+
+    qaudio::FfmpegDecoder decoder;
+    qaudio::NullTestReport r = decoder.compareFds(fdA, fdB, fftSize, win);
+
+    jclass resultCls = env->FindClass("com/qaudio/nativebridge/NativeNullTestResult");
+    jmethodID ctor = env->GetMethodID(
+        resultCls,
+        "<init>",
+        "(Ljava/lang/String;IIDDJZFFFFFFLjava/lang/String;IIF[F[F[F)V"
+    );
+
+    auto makeStr = [&](const std::string& s) {
+        return env->NewStringUTF(s.c_str());
+    };
+    auto toFloatArray = [&](const std::vector<float>& vec) {
+        jfloatArray arr = env->NewFloatArray(static_cast<jsize>(vec.size()));
+        if (!vec.empty()) {
+            env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(vec.size()), vec.data());
+        }
+        return arr;
+    };
+
+    const auto& spec = r.diffSpectrogram;
+    return env->NewObject(
+        resultCls, ctor,
+        makeStr(r.error),
+        static_cast<jint>(r.verdict),
+        r.targetSampleRate,
+        r.overlapDurationSeconds,
+        r.offsetMs,
+        static_cast<jlong>(r.offsetSamples),
+        r.isPolarityInverted ? JNI_TRUE : JNI_FALSE,
+        r.gainDiffDb,
+        r.correlation,
+        r.residualPeakDbfs,
+        r.residualRmsDbfs,
+        r.nullDepthDb,
+        r.refRmsDbfs,
+        makeStr(r.explanation),
+        spec.timeColumns,
+        spec.freqBins,
+        spec.maxFreqHz,
+        toFloatArray(spec.magnitudesDb),
+        toFloatArray(spec.meanSpectrumDb),
+        toFloatArray(spec.peakSpectrumDb)
     );
 }

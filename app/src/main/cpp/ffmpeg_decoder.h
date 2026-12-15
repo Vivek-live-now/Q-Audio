@@ -3,6 +3,7 @@
 #include "dsp_types.h"
 #include "fft_engine.h"
 #include "loudness_analyzer.h"
+#include "null_test_engine.h"
 #include "stereo_analyzer.h"
 #include <cstdint>
 #include <string>
@@ -28,6 +29,14 @@ public:
         int32_t fftSize,
         WindowType windowType,
         int32_t channelMode = 0
+    ) const;
+
+    // Performs sample-aligned streaming Null Test (A - B) across two open POSIX fds.
+    NullTestReport compareFds(
+        int fdA,
+        int fdB,
+        int32_t fftSize,
+        WindowType windowType
     ) const;
 };
 
