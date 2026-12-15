@@ -108,24 +108,11 @@ class InspectViewModel : ViewModel() {
         }
     }
 
-    fun togglePlayPause(context: Context) {
-        val uri = lastUri ?: return
-        val player = mediaPlayer
-        if (player != null) {
-            if (player.isPlaying) {
-                player.pause()
-                _isPlaying.value = false
-                progressJob?.cancel()
-            } else {
-                player.start()
-                _isPlaying.value = true
-                startProgressLoop()
-            }
-            return
-        }
-
-        try {
-            val newPlayer = MediaPlayer().apply {
+    private fun ensurePlayer(context: Context): MediaPlayer? {
+        mediaPlayer?.let { return it }
+        val uri = lastUri ?: return null
+        return try {
+            MediaPlayer().apply {
                 setDataSource(context.applicationContext, uri)
                 prepare()
                 setOnCompletionListener {
@@ -133,27 +120,38 @@ class InspectViewModel : ViewModel() {
                     _playbackProgress.value = 0f
                     progressJob?.cancel()
                 }
-                start()
+                mediaPlayer = this
             }
-            mediaPlayer = newPlayer
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    fun togglePlayPause(context: Context) {
+        val player = ensurePlayer(context) ?: return
+        if (player.isPlaying) {
+            player.pause()
+            _isPlaying.value = false
+            progressJob?.cancel()
+        } else {
+            val dur = player.duration
+            val targetMs = if (dur > 0) (_playbackProgress.value * dur).toInt() else 0
+            if (targetMs > 0 && kotlin.math.abs(player.currentPosition - targetMs) > 250) {
+                player.seekTo(targetMs)
+            }
+            player.start()
             _isPlaying.value = true
             startProgressLoop()
-        } catch (_: Throwable) {
-            _isPlaying.value = false
         }
     }
 
     fun seekToFraction(context: Context, fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
-        if (mediaPlayer == null) {
-            togglePlayPause(context)
-        }
-        mediaPlayer?.let { player ->
-            val dur = player.duration
-            if (dur > 0) {
-                player.seekTo((dur * clamped).toInt())
-                _playbackProgress.value = clamped
-            }
+        _playbackProgress.value = clamped
+        val player = ensurePlayer(context) ?: return
+        val dur = player.duration
+        if (dur > 0) {
+            player.seekTo((dur * clamped).toInt())
         }
     }
 

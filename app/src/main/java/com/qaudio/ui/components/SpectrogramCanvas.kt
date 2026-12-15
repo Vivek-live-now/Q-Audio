@@ -2,9 +2,12 @@ package com.qaudio.ui.components
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,6 +23,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,7 +36,9 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -47,6 +54,14 @@ enum class SpectrogramPalette {
     LAB_CYAN
 }
 
+private data class CrosshairInfo(
+    val xPx: Float,
+    val yPx: Float,
+    val timeSec: Int,
+    val freqHz: Float,
+    val db: Float
+)
+
 @Composable
 fun SpectrogramCanvas(
     result: NativeAnalysisResult,
@@ -59,6 +74,8 @@ fun SpectrogramCanvas(
 ) {
     var zoom by remember { mutableFloatStateOf(1f) }
     var offsetX by remember { mutableFloatStateOf(0f) }
+    var viewportWidthPx by remember { mutableFloatStateOf(1f) }
+    var crosshair by remember { mutableStateOf<CrosshairInfo?>(null) }
 
     val bitmap: ImageBitmap? = remember(
         result.timeColumns,
@@ -76,6 +93,10 @@ fun SpectrogramCanvas(
         )
     }
 
+    val freqTicks = remember(result.maxFreqHz) {
+        buildFrequencyTicks(result.maxFreqHz)
+    }
+
     val containerMod = if (isFullScreen) {
         modifier.fillMaxSize()
     } else {
@@ -85,28 +106,57 @@ fun SpectrogramCanvas(
             .clip(RoundedCornerShape(12.dp))
     }
 
+    fun updateCrosshair(pos: Offset, width: Int, height: Int) {
+        if (width <= 0 || height <= 0 || result.maxFreqHz <= 0f) return
+        val clampedX = pos.x.coerceIn(0f, width.toFloat())
+        val clampedY = pos.y.coerceIn(0f, height.toFloat())
+        val totalW = width * zoom
+        val timeFrac = ((clampedX - offsetX) / totalW).coerceIn(0f, 1f)
+        val freqFrac = (1f - clampedY / height).coerceIn(0f, 1f)
+
+        val col = (timeFrac * (result.timeColumns - 1)).roundToInt()
+            .coerceIn(0, (result.timeColumns - 1).coerceAtLeast(0))
+        val bin = (freqFrac * (result.freqBins - 1)).roundToInt()
+            .coerceIn(0, (result.freqBins - 1).coerceAtLeast(0))
+        val idx = col * result.freqBins + bin
+        val db = result.spectrogramDb.getOrElse(idx) { dbFloor }
+
+        crosshair = CrosshairInfo(
+            xPx = clampedX,
+            yPx = clampedY,
+            timeSec = (timeFrac * result.durationSeconds).roundToInt(),
+            freqHz = freqFrac * result.maxFreqHz,
+            db = db
+        )
+        onSeekFraction?.invoke(timeFrac)
+    }
+
     Column(
         modifier = containerMod
             .background(Color.Black)
-            .padding(top = 4.dp, bottom = 4.dp)
+            .padding(top = 6.dp, bottom = 4.dp)
     ) {
         Row(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
         ) {
-            // Left Frequency Axis (Hz)
-            Column(
+            // Left Frequency Axis (Hz) aligned exactly to gridlines
+            BoxWithConstraints(
                 modifier = Modifier
                     .width(42.dp)
                     .fillMaxHeight()
-                    .padding(end = 4.dp),
-                horizontalAlignment = Alignment.End
+                    .padding(end = 4.dp)
             ) {
-                val ticks = 8
-                for (i in 0..ticks) {
-                    val freq = result.maxFreqHz * (1f - i.toFloat() / ticks)
-                    val label = if (freq >= 1000f) {
+                val heightPx = with(LocalDensity.current) { maxHeight.toPx() }
+                val textHalfPx = with(LocalDensity.current) { 6.dp.toPx() }
+                freqTicks.forEach { freq ->
+                    val ratio = (freq / result.maxFreqHz.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                    val yPx = ((1f - ratio) * heightPx - textHalfPx)
+                        .coerceIn(0f, (heightPx - textHalfPx * 2).coerceAtLeast(0f))
+                    val label = if (freq == 0f) {
+                        "0"
+                    } else if (freq >= 1000f) {
                         String.format(Locale.US, "%.0fk", freq / 1000f)
                     } else {
                         String.format(Locale.US, "%.0f", freq)
@@ -115,11 +165,11 @@ fun SpectrogramCanvas(
                         text = label,
                         color = QAudioColors.TextSecondary,
                         fontSize = 10.sp,
-                        fontFamily = FontFamily.Monospace
+                        fontFamily = FontFamily.Monospace,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset { IntOffset(0, yPx.roundToInt()) }
                     )
-                    if (i < ticks) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
                 }
             }
 
@@ -129,23 +179,43 @@ fun SpectrogramCanvas(
                     .weight(1f)
                     .fillMaxHeight()
                     .background(Color.Black)
-                    .pointerInput(onSeekFraction) {
-                        detectTapGestures { tapOffset ->
-                            if (onSeekFraction != null && size.width > 0) {
-                                val totalW = size.width * zoom
-                                val frac = ((tapOffset.x - offsetX) / totalW).coerceIn(0f, 1f)
-                                onSeekFraction(frac)
+                    .pointerInput(result, zoom, offsetX) {
+                        detectTapGestures(
+                            onDoubleTap = { tapOffset ->
+                                if (size.width > 0) {
+                                    val totalW = size.width * zoom
+                                    val frac = ((tapOffset.x - offsetX) / totalW).coerceIn(0f, 1f)
+                                    onSeekFraction?.invoke(frac)
+                                }
                             }
-                        }
+                        )
+                    }
+                    .pointerInput(result, zoom, offsetX) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { start ->
+                                updateCrosshair(start, size.width, size.height)
+                            },
+                            onDrag = { change, _ ->
+                                change.consume()
+                                updateCrosshair(change.position, size.width, size.height)
+                            },
+                            onDragEnd = { crosshair = null },
+                            onDragCancel = { crosshair = null }
+                        )
                     }
                     .pointerInput(Unit) {
-                        detectTransformGestures { _, pan, gestureZoom, _ ->
-                            zoom = (zoom * gestureZoom).coerceIn(1f, 8f)
-                            offsetX = (offsetX + pan.x).coerceIn(-(size.width * (zoom - 1f)), 0f)
+                        detectTransformGestures { centroid, pan, gestureZoom, _ ->
+                            val oldZoom = zoom
+                            val newZoom = (oldZoom * gestureZoom).coerceIn(1f, 10f)
+                            val zoomChange = newZoom / oldZoom
+                            val newOffset = (offsetX - centroid.x) * zoomChange + centroid.x + pan.x
+                            zoom = newZoom
+                            offsetX = newOffset.coerceIn(-(size.width * (newZoom - 1f)), 0f)
                         }
                     }
             ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
+                    viewportWidthPx = size.width.coerceAtLeast(1f)
                     bitmap?.let { img ->
                         val dstW = (size.width * zoom).roundToInt()
                         drawImage(
@@ -156,16 +226,18 @@ fun SpectrogramCanvas(
                         )
                     }
 
-                    // Subtle frequency gridlines
-                    val steps = 8
-                    for (i in 1 until steps) {
-                        val y = size.height * (i.toFloat() / steps)
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.07f),
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f
-                        )
+                    // Frequency gridlines matching exact Y-axis ticks
+                    freqTicks.forEach { freq ->
+                        if (freq > 0f && freq < result.maxFreqHz) {
+                            val ratio = (freq / result.maxFreqHz).coerceIn(0f, 1f)
+                            val y = size.height * (1f - ratio)
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.08f),
+                                start = Offset(0f, y),
+                                end = Offset(size.width, y),
+                                strokeWidth = 1f
+                            )
+                        }
                     }
 
                     // Cutoff indicator line
@@ -192,6 +264,67 @@ fun SpectrogramCanvas(
                             )
                         }
                     }
+
+                    // Precision long-press crosshair
+                    crosshair?.let { ch ->
+                        drawLine(
+                            color = QAudioColors.LabCyan.copy(alpha = 0.9f),
+                            start = Offset(ch.xPx, 0f),
+                            end = Offset(ch.xPx, size.height),
+                            strokeWidth = 1.5f
+                        )
+                        drawLine(
+                            color = QAudioColors.LabCyan.copy(alpha = 0.9f),
+                            start = Offset(0f, ch.yPx),
+                            end = Offset(size.width, ch.yPx),
+                            strokeWidth = 1.5f
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = 5.dp.toPx(),
+                            center = Offset(ch.xPx, ch.yPx)
+                        )
+                    }
+                }
+
+                // Live Crosshair Readout Pill
+                crosshair?.let { ch ->
+                    val timeStr = String.format(Locale.US, "%d:%02d", ch.timeSec / 60, ch.timeSec % 60)
+                    val freqStr = String.format(Locale.US, "%.1f kHz", ch.freqHz / 1000f)
+                    val dbStr = String.format(Locale.US, "%.0f dB", ch.db)
+                    Text(
+                        text = "$timeStr • $freqStr • $dbStr",
+                        color = Color.White,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(8.dp)
+                            .background(Color.Black.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
+                }
+
+                // 1x Zoom Reset Pill
+                if (zoom > 1.05f) {
+                    Text(
+                        text = String.format(Locale.US, "%.1f× Reset", zoom),
+                        color = QAudioColors.LabCyan,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black.copy(alpha = 0.78f))
+                            .clickable {
+                                zoom = 1f
+                                offsetX = 0f
+                            }
+                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                    )
                 }
             }
 
@@ -235,16 +368,19 @@ fun SpectrogramCanvas(
             }
         }
 
-        // Bottom Time Axis (0:00 .. duration)
+        // Bottom Time Axis (updates dynamically with zoom & pan)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 42.dp, end = 42.dp, top = 2.dp)
         ) {
             val totalSec = result.durationSeconds.coerceAtLeast(0.0)
+            val startFrac = (-offsetX / (viewportWidthPx * zoom)).coerceIn(0f, 1f)
+            val spanFrac = (1f / zoom).coerceIn(0f, 1f)
             val timeTicks = 4
             for (i in 0..timeTicks) {
-                val sec = ((totalSec * i) / timeTicks).roundToInt()
+                val frac = (startFrac + (spanFrac * i) / timeTicks).coerceIn(0f, 1f)
+                val sec = (totalSec * frac).roundToInt()
                 val label = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
                 Text(
                     text = label,
@@ -258,6 +394,22 @@ fun SpectrogramCanvas(
             }
         }
     }
+}
+
+private fun buildFrequencyTicks(maxFreqHz: Float): List<Float> {
+    if (maxFreqHz <= 0f) return listOf(0f)
+    val step = when {
+        maxFreqHz <= 26000f -> 2000f
+        maxFreqHz <= 52000f -> 4000f
+        else -> 8000f
+    }
+    val ticks = mutableListOf<Float>()
+    var f = 0f
+    while (f <= maxFreqHz + 1f) {
+        ticks.add(f)
+        f += step
+    }
+    return ticks
 }
 
 private fun scalePreviewColors(palette: SpectrogramPalette): List<Color> = when (palette) {
