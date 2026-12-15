@@ -66,6 +66,7 @@ make distclean >/dev/null 2>&1 || true
   --strip="${STRIP}" \
   --enable-cross-compile \
   --enable-pic \
+  --disable-asm \
   --enable-static \
   --disable-shared \
   --disable-programs \
