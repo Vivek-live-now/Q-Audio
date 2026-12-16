@@ -14,15 +14,17 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
     jint fd,
     jint fftSize,
     jint windowType,
-    jint channelMode
+    jint channelMode,
+    jboolean summaryOnly
 ) {
     qaudio::WindowType win = (windowType == 1)
         ? qaudio::WindowType::BLACKMAN_HARRIS
         : qaudio::WindowType::HANN;
 
+    const bool isSummary = (summaryOnly == JNI_TRUE);
     qaudio::FfmpegDecoder decoder;
     qaudio::DecodedAnalysisInput decoded = decoder.decodeAndAnalyzeFromFd(
-        fd, fftSize, win, channelMode
+        fd, fftSize, win, channelMode, isSummary
     );
 
     jclass resultCls = env->FindClass("com/qaudio/nativebridge/NativeAnalysisResult");
@@ -149,19 +151,23 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
     const auto& st = decoded.stereo;
 
     jobjectArray tagArr = env->NewObjectArray(
-        static_cast<jsize>(decoded.metadata.metadataTags.size()),
+        isSummary ? 0 : static_cast<jsize>(decoded.metadata.metadataTags.size()),
         stringCls,
         nullptr
     );
-    for (size_t i = 0; i < decoded.metadata.metadataTags.size(); ++i) {
-        std::string key = decoded.metadata.metadataTags[i].first;
-        std::string val = decoded.metadata.metadataTags[i].second;
-        std::replace(key.begin(), key.end(), '\t', ' ');
-        std::replace(val.begin(), val.end(), '\t', ' ');
-        jstring jEntry = makeStr(key + "\t" + val);
-        env->SetObjectArrayElement(tagArr, static_cast<jsize>(i), jEntry);
-        env->DeleteLocalRef(jEntry);
+    if (!isSummary) {
+        for (size_t i = 0; i < decoded.metadata.metadataTags.size(); ++i) {
+            std::string key = decoded.metadata.metadataTags[i].first;
+            std::string val = decoded.metadata.metadataTags[i].second;
+            std::replace(key.begin(), key.end(), '\t', ' ');
+            std::replace(val.begin(), val.end(), '\t', ' ');
+            jstring jEntry = makeStr(key + "\t" + val);
+            env->SetObjectArrayElement(tagArr, static_cast<jsize>(i), jEntry);
+            env->DeleteLocalRef(jEntry);
+        }
     }
+
+    auto emptyFloats = [&]() { return env->NewFloatArray(0); };
 
     return env->NewObject(
         resultCls, ctor,
@@ -178,16 +184,16 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         static_cast<jint>(cutoff.verdict),
         bitStats.effectiveBits,
         bitStats.isFake24Bit ? JNI_TRUE : JNI_FALSE,
-        toFloatArray(bitStats.bitActivity),
-        spec.timeColumns,
-        spec.freqBins,
+        isSummary ? emptyFloats() : toFloatArray(bitStats.bitActivity),
+        isSummary ? 0 : spec.timeColumns,
+        isSummary ? 0 : spec.freqBins,
         spec.maxFreqHz,
         cutoff.detectedCutoffHz,
         cutoff.confidence,
-        makeStr(cutoff.explanation),
-        toFloatArray(spec.magnitudesDb),
-        toFloatArray(spec.meanSpectrumDb),
-        toFloatArray(spec.peakSpectrumDb),
+        makeStr(isSummary ? "" : cutoff.explanation),
+        isSummary ? emptyFloats() : toFloatArray(spec.magnitudesDb),
+        isSummary ? emptyFloats() : toFloatArray(spec.meanSpectrumDb),
+        isSummary ? emptyFloats() : toFloatArray(spec.peakSpectrumDb),
         l.integratedLufs,
         l.maxShortTermLufs,
         l.loudnessRangeLu,
@@ -204,7 +210,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         st.isFakeStereo ? JNI_TRUE : JNI_FALSE,
         st.isPhaseInverted ? JNI_TRUE : JNI_FALSE,
         makeStr(st.statusLabel),
-        toFloatArray(st.vectorscopePoints),
+        isSummary ? emptyFloats() : toFloatArray(st.vectorscopePoints),
         makeStr(decoded.metadata.decodedSampleFormat),
         static_cast<jlong>(decoded.metadata.fileSizeBytes),
         static_cast<jlong>(decoded.metadata.totalSamples),
@@ -217,10 +223,10 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         l.ch2DrScore,
         l.ch2ClippedSamples,
         tagArr,
-        toFloatArray(l.momentaryLufsTimeline),
-        toFloatArray(l.blockPeakDbfsTimeline),
-        toFloatArray(decoded.liveBitActivitySlices),
-        makeStr(cutoff.confidenceDetails)
+        isSummary ? emptyFloats() : toFloatArray(l.momentaryLufsTimeline),
+        isSummary ? emptyFloats() : toFloatArray(l.blockPeakDbfsTimeline),
+        isSummary ? emptyFloats() : toFloatArray(decoded.liveBitActivitySlices),
+        makeStr(isSummary ? "" : cutoff.confidenceDetails)
     );
 }
 

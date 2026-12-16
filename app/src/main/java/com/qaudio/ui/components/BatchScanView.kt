@@ -159,13 +159,19 @@ fun BatchScanDialog(
                     else -> emptyList()
                 }
 
-                val flaggedCount = allItems.count {
-                    it.result.verdict == ForensicVerdict.UPSAMPLED_CD ||
-                        it.result.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
-                        it.result.verdict == ForensicVerdict.FAKE_24BIT
+                val flaggedCount = remember(allItems) {
+                    allItems.count {
+                        it.verdict == ForensicVerdict.UPSAMPLED_CD ||
+                            it.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
+                            it.verdict == ForensicVerdict.FAKE_24BIT
+                    }
                 }
-                val hiresCount = allItems.count { it.result.verdict == ForensicVerdict.TRUE_HIRES }
-                val clippedCount = allItems.count { it.result.clippedSamples > 0 || it.result.truePeakDbtp > 0.0f }
+                val hiresCount = remember(allItems) {
+                    allItems.count { it.verdict == ForensicVerdict.TRUE_HIRES }
+                }
+                val clippedCount = remember(allItems) {
+                    allItems.count { it.clippedSamples > 0 || it.truePeakDbtp > 0.0f }
+                }
 
                 Row(
                     modifier = Modifier
@@ -190,12 +196,12 @@ fun BatchScanDialog(
                 val shownItems = remember(allItems, filterMode) {
                     when (filterMode) {
                         1 -> allItems.filter {
-                            it.result.verdict == ForensicVerdict.UPSAMPLED_CD ||
-                                it.result.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
-                                it.result.verdict == ForensicVerdict.FAKE_24BIT
+                            it.verdict == ForensicVerdict.UPSAMPLED_CD ||
+                                it.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
+                                it.verdict == ForensicVerdict.FAKE_24BIT
                         }
-                        2 -> allItems.filter { it.result.verdict == ForensicVerdict.TRUE_HIRES }
-                        3 -> allItems.filter { it.result.clippedSamples > 0 || it.result.truePeakDbtp > 0.0f }
+                        2 -> allItems.filter { it.verdict == ForensicVerdict.TRUE_HIRES }
+                        3 -> allItems.filter { it.clippedSamples > 0 || it.truePeakDbtp > 0.0f }
                         else -> allItems
                     }
                 }
@@ -208,8 +214,7 @@ fun BatchScanDialog(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     items(shownItems, key = { it.uri.toString() }) { item ->
-                        val r = item.result
-                        val vColor = when (r.verdict) {
+                        val vColor = when (item.verdict) {
                             ForensicVerdict.TRUE_HIRES, ForensicVerdict.CD_QUALITY -> QAudioColors.LabTeal
                             ForensicVerdict.UPSAMPLED_CD, ForensicVerdict.INCONCLUSIVE -> QAudioColors.StatusWarning
                             ForensicVerdict.LOSSY_TRANSCODE, ForensicVerdict.FAKE_24BIT -> QAudioColors.StatusDanger
@@ -246,7 +251,7 @@ fun BatchScanDialog(
                                             .padding(horizontal = 8.dp, vertical = 3.dp)
                                     ) {
                                         Text(
-                                            text = r.verdict.label,
+                                            text = item.verdict.label,
                                             color = vColor,
                                             style = MaterialTheme.typography.labelSmall,
                                             fontWeight = FontWeight.Bold
@@ -261,18 +266,18 @@ fun BatchScanDialog(
                                         text = String.format(
                                             Locale.US,
                                             "%s • %.1fk • %d/%db • Cut %.1fk",
-                                            r.codecName.uppercase(Locale.US),
-                                            r.sampleRate / 1000f,
-                                            r.effectiveBits,
-                                            r.containerBits,
-                                            r.detectedCutoffHz / 1000f
+                                            item.codecName.uppercase(Locale.US),
+                                            item.sampleRate / 1000f,
+                                            item.effectiveBits,
+                                            item.containerBits,
+                                            item.detectedCutoffHz / 1000f
                                         ),
                                         style = MonoReadoutStyle,
                                         fontSize = 11.sp,
                                         color = QAudioColors.TextSecondary
                                     )
                                     Text(
-                                        text = formatFileSizeCompact(r.fileSizeBytes),
+                                        text = formatFileSizeCompact(item.fileSizeBytes),
                                         style = MonoReadoutStyle,
                                         fontSize = 11.sp,
                                         color = QAudioColors.LabCyan
@@ -286,17 +291,17 @@ fun BatchScanDialog(
                                         text = String.format(
                                             Locale.US,
                                             "%.1f LUFS • DR%d • %+.2f dBTP",
-                                            r.integratedLufs,
-                                            r.drScore,
-                                            r.truePeakDbtp
+                                            item.integratedLufs,
+                                            item.drScore,
+                                            item.truePeakDbtp
                                         ),
                                         style = MonoReadoutStyle,
                                         fontSize = 11.sp,
                                         color = QAudioColors.TextPrimary
                                     )
-                                    if (r.clippedSamples > 0) {
+                                    if (item.clippedSamples > 0) {
                                         Text(
-                                            text = "${r.clippedSamples} clips",
+                                            text = "${item.clippedSamples} clips",
                                             style = MonoReadoutStyle,
                                             fontSize = 11.sp,
                                             color = QAudioColors.StatusDanger

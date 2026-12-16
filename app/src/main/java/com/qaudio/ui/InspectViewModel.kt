@@ -67,7 +67,17 @@ sealed interface NullTestUiState {
 data class BatchScanItem(
     val uri: Uri,
     val fileName: String,
-    val result: NativeAnalysisResult
+    val verdict: ForensicVerdict,
+    val codecName: String,
+    val sampleRate: Int,
+    val effectiveBits: Int,
+    val containerBits: Int,
+    val detectedCutoffHz: Float,
+    val fileSizeBytes: Long,
+    val integratedLufs: Float,
+    val drScore: Int,
+    val truePeakDbtp: Float,
+    val clippedSamples: Int
 )
 
 sealed interface BatchScanUiState {
@@ -588,7 +598,7 @@ class InspectViewModel : ViewModel() {
 
         batchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val found = collectAudioDocuments(appCtx, treeUri, maxItems = 120) {
+                val found = collectAudioDocuments(appCtx, treeUri, maxItems = 500) {
                     !isActive || batchScanGen != myGen
                 }
                 if (!isActive || batchScanGen != myGen) return@launch
@@ -608,18 +618,41 @@ class InspectViewModel : ViewModel() {
                         currentFile = displayName,
                         items = scanned.toList()
                     )
-                    val pfd = appCtx.contentResolver.openFileDescriptor(fileUri, "r") ?: continue
-                    val res = pfd.use { descriptor ->
-                        NativeAudioEngine.analyzeFd(
-                            fd = descriptor.fd,
-                            fftSize = 4096,
-                            windowType = 0,
-                            channelMode = 0
-                        )
-                    }
-                    if (!isActive || batchScanGen != myGen) return@launch
-                    if (res.error.isBlank()) {
-                        scanned.add(BatchScanItem(fileUri, displayName, res))
+                    try {
+                        val pfd = appCtx.contentResolver.openFileDescriptor(fileUri, "r") ?: continue
+                        val res = pfd.use { descriptor ->
+                            NativeAudioEngine.analyzeFd(
+                                fd = descriptor.fd,
+                                fftSize = 4096,
+                                windowType = 0,
+                                channelMode = 0,
+                                summaryOnly = true
+                            )
+                        }
+                        if (!isActive || batchScanGen != myGen) return@launch
+                        if (res.error.isBlank()) {
+                            scanned.add(
+                                BatchScanItem(
+                                    uri = fileUri,
+                                    fileName = displayName,
+                                    verdict = res.verdict,
+                                    codecName = res.codecName,
+                                    sampleRate = res.sampleRate,
+                                    effectiveBits = res.effectiveBits,
+                                    containerBits = res.containerBits,
+                                    detectedCutoffHz = res.detectedCutoffHz,
+                                    fileSizeBytes = res.fileSizeBytes,
+                                    integratedLufs = res.integratedLufs,
+                                    drScore = res.drScore,
+                                    truePeakDbtp = res.truePeakDbtp,
+                                    clippedSamples = res.clippedSamples
+                                )
+                            )
+                        }
+                    } catch (ce: kotlinx.coroutines.CancellationException) {
+                        throw ce
+                    } catch (_: Throwable) {
+                        // Skip individual corrupted/unreadable files cleanly without aborting folder audit
                     }
                 }
                 if (isActive && batchScanGen == myGen) {
@@ -654,27 +687,32 @@ class InspectViewModel : ViewModel() {
                 DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                 DocumentsContract.Document.COLUMN_MIME_TYPE
             )
-            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
-                val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
-                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
-                val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                while (cursor.moveToNext() && results.size < maxItems && !isStopped()) {
-                    val docId = cursor.getString(idCol)
-                    val name = cursor.getString(nameCol) ?: docId
-                    val mime = cursor.getString(mimeCol) ?: ""
-                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                        queue.addLast(docId)
-                    } else {
-                        val ext = name.substringAfterLast('.', "").lowercase()
-                        if (mime.startsWith("audio/") || ext in audioExts) {
-                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                            results.add(docUri to name)
+            try {
+                context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                    val idCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                    val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                    val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                    if (idCol < 0) return@use
+                    while (cursor.moveToNext() && results.size < maxItems && !isStopped()) {
+                        val docId = cursor.getString(idCol) ?: continue
+                        val name = if (nameCol >= 0) (cursor.getString(nameCol) ?: docId) else docId
+                        val mime = if (mimeCol >= 0) (cursor.getString(mimeCol) ?: "") else ""
+                        if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                            queue.addLast(docId)
+                        } else {
+                            val ext = name.substringAfterLast('.', "").lowercase()
+                            if (mime.startsWith("audio/") || ext in audioExts) {
+                                val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                                results.add(docUri to name)
+                            }
                         }
                     }
                 }
+            } catch (_: Throwable) {
+                // Skip unreadable subfolder without breaking tree traversal
             }
         }
-        return results.sortedBy { it.second.lowercase() }
+        return results.distinctBy { it.first }.sortedBy { it.second.lowercase() }
     }
 
     override fun onCleared() {

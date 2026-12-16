@@ -190,7 +190,8 @@ object NativeAudioEngine {
         fd: Int,
         fftSize: Int,
         windowType: Int,
-        channelMode: Int = 0
+        channelMode: Int = 0,
+        summaryOnly: Boolean = false
     ): NativeAnalysisResult
 
     external fun compareFds(

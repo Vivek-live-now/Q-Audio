@@ -74,10 +74,12 @@ void FftEngine::beginStream(
     int32_t sampleRate,
     double expectedDurationSeconds,
     int32_t targetColumns,
-    int32_t targetFreqBins
+    int32_t targetFreqBins,
+    bool skipSpectrogramMatrix
 ) {
     streamSampleRate_ = sampleRate;
     streamTargetCols_ = std::max(1, targetColumns);
+    streamSkipMatrix_ = skipSpectrogramMatrix;
     const int32_t numBins = fftSize_ / 2 + 1;
     streamOutBins_ = std::max(32, std::min(targetFreqBins, numBins));
 
@@ -126,21 +128,23 @@ void FftEngine::processFrame(const float* frameSamples) {
         }
     }
 
-    size_t baseIdx = streamColsDb_.size();
-    streamColsDb_.resize(baseIdx + streamOutBins_, kMinDb);
-    for (int32_t ob = 0; ob < streamOutBins_; ++ob) {
-        int32_t bStart = (ob * numBins) / streamOutBins_;
-        int32_t bEnd = std::max(bStart + 1, ((ob + 1) * numBins) / streamOutBins_);
-        double powerSum = 0.0;
-        int32_t count = 0;
-        for (int32_t b = bStart; b < bEnd && b < numBins; ++b) {
-            double m = static_cast<double>(frameMag[b]);
-            powerSum += m * m;
-            count++;
+    if (!streamSkipMatrix_) {
+        size_t baseIdx = streamColsDb_.size();
+        streamColsDb_.resize(baseIdx + streamOutBins_, kMinDb);
+        for (int32_t ob = 0; ob < streamOutBins_; ++ob) {
+            int32_t bStart = (ob * numBins) / streamOutBins_;
+            int32_t bEnd = std::max(bStart + 1, ((ob + 1) * numBins) / streamOutBins_);
+            double powerSum = 0.0;
+            int32_t count = 0;
+            for (int32_t b = bStart; b < bEnd && b < numBins; ++b) {
+                double m = static_cast<double>(frameMag[b]);
+                powerSum += m * m;
+                count++;
+            }
+            float rms = (count > 0) ? static_cast<float>(std::sqrt(powerSum / count)) : 0.0f;
+            float db = (rms > 1e-6f) ? (20.0f * std::log10(rms)) : kMinDb;
+            streamColsDb_[baseIdx + ob] = std::clamp(db, kMinDb, 0.0f);
         }
-        float rms = (count > 0) ? static_cast<float>(std::sqrt(powerSum / count)) : 0.0f;
-        float db = (rms > 1e-6f) ? (20.0f * std::log10(rms)) : kMinDb;
-        streamColsDb_[baseIdx + ob] = std::clamp(db, kMinDb, 0.0f);
     }
     streamColCount_++;
 }
@@ -187,6 +191,12 @@ SpectrogramData FftEngine::finishStream() {
         double avgMag = streamMeanLinear_[b] / streamColCount_;
         float avgDb = (avgMag > 1e-6) ? static_cast<float>(20.0 * std::log10(avgMag)) : kMinDb;
         result.meanSpectrumDb[b] = std::clamp(avgDb, kMinDb, 0.0f);
+    }
+
+    if (streamSkipMatrix_) {
+        result.timeColumns = 0;
+        result.freqBins = 0;
+        return result;
     }
 
     // If stream produced more columns than target, downsample time columns cleanly

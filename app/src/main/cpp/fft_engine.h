@@ -23,7 +23,8 @@ public:
         int32_t sampleRate,
         double expectedDurationSeconds,
         int32_t targetColumns = 480,
-        int32_t targetFreqBins = 256
+        int32_t targetFreqBins = 256,
+        bool skipSpectrogramMatrix = false
     );
     void pushStreamSamples(const float* samples, size_t count);
     SpectrogramData finishStream();
@@ -47,6 +48,7 @@ private:
     std::vector<double> streamMeanLinear_;
     std::vector<float> streamPeakDb_;
     int32_t streamColCount_ = 0;
+    bool streamSkipMatrix_ = false;
 
     void buildWindow();
     void fftRadix2(std::vector<std::complex<float>>& data) const;

@@ -29,7 +29,8 @@ public:
         int fd,
         int32_t fftSize,
         WindowType windowType,
-        int32_t channelMode = 0
+        int32_t channelMode = 0,
+        bool summaryOnly = false
     ) const;
 
     // Performs sample-aligned streaming Null Test (A - B) across two open POSIX fds.

@@ -132,7 +132,8 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     int fd,
     int32_t fftSize,
     WindowType windowType,
-    int32_t channelMode
+    int32_t channelMode,
+    bool summaryOnly
 ) const {
     DecodedAnalysisInput out;
     int dupFd = ::dup(fd);
@@ -218,6 +219,12 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
         avcodec_open2(codecCtx, codec, nullptr) < 0) {
         cleanup();
         out.error = "Failed to open audio codec.";
+        return out;
+    }
+
+    if (codecCtx->sample_rate <= 0 || codecCtx->ch_layout.nb_channels <= 0) {
+        cleanup();
+        out.error = "Invalid audio stream sample rate or channel count.";
         return out;
     }
 
@@ -315,26 +322,31 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
             }
         }
     };
-    appendDictTags(fmtCtx->metadata);
-    appendDictTags(stream->metadata);
+    if (!summaryOnly) {
+        appendDictTags(fmtCtx->metadata);
+        appendDictTags(stream->metadata);
+    }
 
     FftEngine fft(fftSize, windowType);
     fft.beginStream(
         codecCtx->sample_rate,
         out.metadata.durationSeconds,
-        1080,
-        1440
+        summaryOnly ? 240 : 1080,
+        summaryOnly ? 256 : 1440,
+        summaryOnly
     );
 
     LoudnessAnalyzer loudnessAnalyzer;
     loudnessAnalyzer.reset(codecCtx->sample_rate, codecCtx->ch_layout.nb_channels);
 
     StereoAnalyzer stereoAnalyzer;
-    stereoAnalyzer.reset(
-        codecCtx->sample_rate,
-        codecCtx->ch_layout.nb_channels,
-        out.metadata.durationSeconds
-    );
+    if (!summaryOnly) {
+        stereoAnalyzer.reset(
+            codecCtx->sample_rate,
+            codecCtx->ch_layout.nb_channels,
+            out.metadata.durationSeconds
+        );
+    }
 
     pkt = av_packet_alloc();
     frame = av_frame_alloc();
@@ -381,19 +393,21 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
                         if (out.rawIntSamples.size() < 500000) {
                             out.rawIntSamples.push_back(rawS);
                         }
-                        // Stride 8x into time-indexed PCM bit slices for ultra-fast live Bit-Activity meter
-                        uint64_t absIdx = totalSamples + static_cast<uint64_t>(i);
-                        if ((absIdx & 7ULL) == 0ULL) {
-                            int slice = static_cast<int>(std::min<uint64_t>(
-                                kBitSlices - 1,
-                                (absIdx * kBitSlices) / expectedTotalSamples
-                            ));
-                            sliceSampleCount[slice]++;
-                            uint32_t u = static_cast<uint32_t>(rawS);
-                            size_t rowBase = static_cast<size_t>(slice) * 32;
-                            for (int b = 0; b < cBits; ++b) {
-                                if ((u >> b) & 1U) {
-                                    sliceOnesCount[rowBase + b]++;
+                        if (!summaryOnly) {
+                            // Stride 8x into time-indexed PCM bit slices for ultra-fast live Bit-Activity meter
+                            uint64_t absIdx = totalSamples + static_cast<uint64_t>(i);
+                            if ((absIdx & 7ULL) == 0ULL) {
+                                int slice = static_cast<int>(std::min<uint64_t>(
+                                    kBitSlices - 1,
+                                    (absIdx * kBitSlices) / expectedTotalSamples
+                                ));
+                                sliceSampleCount[slice]++;
+                                uint32_t u = static_cast<uint32_t>(rawS);
+                                size_t rowBase = static_cast<size_t>(slice) * 32;
+                                for (int b = 0; b < cBits; ++b) {
+                                    if ((u >> b) & 1U) {
+                                        sliceOnesCount[rowBase + b]++;
+                                    }
                                 }
                             }
                         }
@@ -405,11 +419,13 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
                         (chCount >= 2) ? frameRight.data() : nullptr,
                         frame->nb_samples
                     );
-                    stereoAnalyzer.pushFrames(
-                        frameLeft.data(),
-                        (chCount >= 2) ? frameRight.data() : nullptr,
-                        frame->nb_samples
-                    );
+                    if (!summaryOnly) {
+                        stereoAnalyzer.pushFrames(
+                            frameLeft.data(),
+                            (chCount >= 2) ? frameRight.data() : nullptr,
+                            frame->nb_samples
+                        );
+                    }
                 }
             }
         }
@@ -427,16 +443,17 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     out.metadata.totalSamples = totalSamples;
     out.spectrogram = fft.finishStream();
     out.loudness = loudnessAnalyzer.finish();
-    out.stereo = stereoAnalyzer.finish();
-
-    out.liveBitActivitySlices.assign(kBitSlices * 32, 0.0f);
-    for (int s = 0; s < kBitSlices; ++s) {
-        uint64_t cnt = sliceSampleCount[s];
-        if (cnt == 0) continue;
-        size_t rowBase = static_cast<size_t>(s) * 32;
-        for (int b = 0; b < cBits; ++b) {
-            double p1 = static_cast<double>(sliceOnesCount[rowBase + b]) / static_cast<double>(cnt);
-            out.liveBitActivitySlices[rowBase + b] = static_cast<float>(2.0 * std::min(p1, 1.0 - p1));
+    if (!summaryOnly) {
+        out.stereo = stereoAnalyzer.finish();
+        out.liveBitActivitySlices.assign(kBitSlices * 32, 0.0f);
+        for (int s = 0; s < kBitSlices; ++s) {
+            uint64_t cnt = sliceSampleCount[s];
+            if (cnt == 0) continue;
+            size_t rowBase = static_cast<size_t>(s) * 32;
+            for (int b = 0; b < cBits; ++b) {
+                double p1 = static_cast<double>(sliceOnesCount[rowBase + b]) / static_cast<double>(cnt);
+                out.liveBitActivitySlices[rowBase + b] = static_cast<float>(2.0 * std::min(p1, 1.0 - p1));
+            }
         }
     }
     return out;

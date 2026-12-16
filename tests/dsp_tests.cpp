@@ -315,6 +315,24 @@ int main() {
         assert(res.verdict == qaudio::NullTestVerdict::UNRELATED_AUDIO);
     }
 
+    // 16) Lightweight batch-scan summary stream skips spectrogram matrix while preserving cutoff verdict
+    {
+        auto sweep = makeLogSweep(96000, 1.5, 100.0f, 44000.0f);
+        fft.beginStream(96000, 1.5, 240, 256, true);
+        for (size_t i = 0; i < sweep.size(); i += 4096) {
+            size_t chunk = std::min<size_t>(4096, sweep.size() - i);
+            fft.pushStreamSamples(sweep.data() + i, chunk);
+        }
+        auto spec = fft.finishStream();
+        auto res = cutoffDetector.analyze(spec, 96000, true);
+        std::cout << "[Test 16] Summary stream cutoff=" << res.detectedCutoffHz
+                  << " cols=" << spec.timeColumns
+                  << " matSize=" << spec.magnitudesDb.size() << "\n";
+        assert(spec.timeColumns == 0);
+        assert(spec.magnitudesDb.empty());
+        assert(res.verdict == qaudio::ForensicVerdict::TRUE_HIRES);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }
