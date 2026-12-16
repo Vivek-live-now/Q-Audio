@@ -32,7 +32,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[F)V"
+        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;)V"
     );
 
     jclass stringCls = env->FindClass("java/lang/String");
@@ -105,7 +105,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             env->NewObjectArray(0, stringCls, nullptr),
             env->NewFloatArray(0),
             env->NewFloatArray(0),
-            env->NewFloatArray(0)
+            env->NewFloatArray(0),
+            makeStr("")
         );
     }
 
@@ -128,6 +129,13 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         cutoff.verdict = qaudio::ForensicVerdict::FAKE_24BIT;
         cutoff.explanation += " However, lower 8 bits are inactive (16-bit padded to 24-bit).";
     }
+    cutoff.confidenceDetails +=
+        "PCM Bit Activity\t" +
+        std::to_string(bitStats.effectiveBits) + "/" + std::to_string(decoded.metadata.containerBits) +
+        "-bit\t" +
+        (bitStats.isFake24Bit
+            ? "Lower 8 LSBs inactive (zero-padded 16-bit); overrides TRUE HI-RES to FAKE 24-BIT."
+            : "LSB entropy checked alongside spectral ceiling.");
 
     auto toFloatArray = [&](const std::vector<float>& vec) {
         jfloatArray arr = env->NewFloatArray(static_cast<jsize>(vec.size()));
@@ -211,7 +219,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         tagArr,
         toFloatArray(l.momentaryLufsTimeline),
         toFloatArray(l.blockPeakDbfsTimeline),
-        toFloatArray(decoded.liveBitActivitySlices)
+        toFloatArray(decoded.liveBitActivitySlices),
+        makeStr(cutoff.confidenceDetails)
     );
 }
 

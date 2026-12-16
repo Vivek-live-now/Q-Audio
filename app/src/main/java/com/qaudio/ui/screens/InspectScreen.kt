@@ -457,13 +457,15 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 )
             },
             floatingActionButton = {
-                ExtendedFloatingActionButton(
-                    onClick = { picker.launch(arrayOf("audio/*", "*/*")) },
-                    icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
-                    text = { Text("Analyze File") },
-                    containerColor = animatedTheme.accent,
-                    contentColor = QAudioColors.SurfaceGraphite
-                )
+                if (uiState !is InspectUiState.Success && uiState !is InspectUiState.Loading) {
+                    ExtendedFloatingActionButton(
+                        onClick = { picker.launch(arrayOf("audio/*", "*/*")) },
+                        icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
+                        text = { Text("Analyze File") },
+                        containerColor = animatedTheme.accent,
+                        contentColor = QAudioColors.SurfaceGraphite
+                    )
+                }
             }
         ) { innerPadding ->
             Box(
@@ -529,7 +531,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(bottom = 96.dp),
+                                .padding(bottom = 24.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             VerdictCard(
@@ -543,6 +545,9 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 isPlaying = isPlaying,
                                 onPreviousTrack = { viewModel.previousTrack(context) },
                                 onNextTrack = { viewModel.nextTrack(context) },
+                                onAnalyzeNewFile = {
+                                    picker.launch(arrayOf("audio/*", "*/*"))
+                                },
                                 onCompareNullTest = {
                                     nullTestPicker.launch(arrayOf("audio/*", "*/*"))
                                 }

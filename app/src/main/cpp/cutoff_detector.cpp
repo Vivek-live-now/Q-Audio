@@ -2,11 +2,18 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
 #include <sstream>
 
 namespace qaudio {
 
 namespace {
+
+std::string fmt1(float v) {
+    std::ostringstream s;
+    s << std::fixed << std::setprecision(1) << v;
+    return s.str();
+}
 
 float bandPeakDb(const std::vector<float>& specDb, float nyquistHz, float fLow, float fHigh) {
     if (specDb.empty() || nyquistHz <= 0.0f) return -120.0f;
@@ -44,6 +51,8 @@ CutoffAnalysis CutoffDetector::analyze(
     if (spec.peakSpectrumDb.empty() || sampleRate <= 0) {
         out.verdict = ForensicVerdict::INCONCLUSIVE;
         out.explanation = "Insufficient audio frames for spectral analysis.";
+        out.confidenceDetails =
+            "Heuristic Rule\t0% (Inconclusive)\tInsufficient FFT spectral bins to evaluate cutoff.\n";
         return out;
     }
 
@@ -55,6 +64,9 @@ CutoffAnalysis CutoffDetector::analyze(
     if (refDb < -70.0f) {
         out.verdict = ForensicVerdict::INCONCLUSIVE;
         out.explanation = "Track is near-silent; cannot reliably detect spectral cutoff.";
+        out.confidenceDetails =
+            "1–10 kHz Ref Peak\t" + fmt1(refDb) + " dBFS\tBelow -70 dBFS silence floor; cutoff gate disabled.\n"
+            "Heuristic Rule\t0% (Inconclusive)\tNear-silent track cannot establish reliable spectral bandwidth.\n";
         return out;
     }
 
@@ -78,11 +90,23 @@ CutoffAnalysis CutoffDetector::analyze(
     }
 
     out.detectedCutoffHz = detectedCutoff;
-    if (nyquist > 26000.0f) {
+    const bool hasUltrasonicRange = (nyquist > 26000.0f);
+    if (hasUltrasonicRange) {
         out.ultrasonicEnergyDb = bandMeanDb(peak, nyquist, 26000.0f, nyquist * 0.92f);
     } else {
         out.ultrasonicEnergyDb = bandMeanDb(peak, nyquist, nyquist * 0.85f, nyquist * 0.98f);
     }
+
+    std::ostringstream det;
+    det << "1–10 kHz Ref Peak\t" << fmt1(refDb) << " dBFS\tMid-band reference peak anchors the dynamic ceiling.\n"
+        << "8–12 kHz Ref Mean\t" << fmt1(highMidRefDb) << " dBFS\tUpper-mid air anchor avoids false cutoffs on sloped masters.\n"
+        << "Adaptive Cutoff Floor\t" << fmt1(thresholdDb) << " dBFS\tclamp(min(Ref-68, Air-45), -96..-84 dBFS) brickwall threshold.\n"
+        << "Detected Ceiling\t" << fmt1(detectedCutoff / 1000.0f) << " kHz / " << fmt1(nyquist / 1000.0f)
+        << " kHz\tHighest 500 Hz rolling peak band above " << fmt1(thresholdDb) << " dBFS.\n"
+        << (hasUltrasonicRange ? "Ultrasonic (>26 kHz)" : "Top-Octave (85–98% Nyq)")
+        << "\t" << fmt1(out.ultrasonicEnergyDb) << " dBFS\tMean upper-spectrum energy level.\n"
+        << "Codec Check\t" << (isLosslessCodec ? "Lossless" : "Lossy")
+        << "\tContainer codec classification (" << fmt1(sampleRate / 1000.0f) << " kHz container).\n";
 
     if (!isLosslessCodec) {
         out.verdict = ForensicVerdict::LOSSY_TRANSCODE;
@@ -91,6 +115,8 @@ CutoffAnalysis CutoffDetector::analyze(
         ss << "Lossy codec detected; spectral ceiling at "
            << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
         out.explanation = ss.str();
+        det << "Heuristic Rule\t98% weight\tLossy codec detected directly in container stream header.\n";
+        out.confidenceDetails = det.str();
         return out;
     }
 
@@ -103,6 +129,11 @@ CutoffAnalysis CutoffDetector::analyze(
            << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
            << " kHz inside a lossless container (typical MP3/AAC transcode).";
         out.explanation = ss.str();
+        if (detectedCutoff < 18500.0f) {
+            det << "Heuristic Rule\t95% weight\tCutoff below 18.5 kHz strongly matches lossy low-pass filtering.\n";
+        } else {
+            det << "Heuristic Rule\t85% weight\tCeiling between 18.5–20.5 kHz suggests lossy transcode or soft filter.\n";
+        }
     } else if (sampleRate > 48000 && detectedCutoff <= 24500.0f) {
         out.verdict = ForensicVerdict::UPSAMPLED_CD;
         out.confidence = 0.88f;
@@ -111,6 +142,7 @@ CutoffAnalysis CutoffDetector::analyze(
            << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
            << " kHz in a " << (sampleRate / 1000.0f) << " kHz container (likely upsampled CD/48k master).";
         out.explanation = ss.str();
+        det << "Heuristic Rule\t88% weight\tContainer >48 kHz lacks energy above 24.5 kHz (typical 44.1/48k upsample).\n";
     } else if (sampleRate > 48000) {
         // Check for a CD-Nyquist V-notch (~21.5-23.6 kHz) followed by an ultrasonic rebound
         // (characteristic of upsampling aliasing / HF replication rather than native hi-res).
@@ -133,6 +165,10 @@ CutoffAnalysis CutoffDetector::analyze(
         const float dropFromPre = preBandDb - minNotchDb;
         const float riseAboveNotch = reboundDb - minNotchDb;
 
+        det << "CD-Nyquist V-Notch\t" << fmt1(minNotchDb) << " dBFS @ " << fmt1(notchFreqHz / 1000.0f)
+            << " kHz\tDrop " << fmt1(dropFromPre) << " dB from 19.5 kHz, rebound +" << fmt1(riseAboveNotch)
+            << " dB (triggers if <=-86 dBFS, drop>=18 dB, rise>=12 dB).\n";
+
         if (minNotchDb <= -86.0f && dropFromPre >= 18.0f && riseAboveNotch >= 12.0f) {
             out.verdict = ForensicVerdict::UPSAMPLED_CD;
             out.confidence = 0.87f;
@@ -141,6 +177,7 @@ CutoffAnalysis CutoffDetector::analyze(
             ss << "Sharp notch at " << static_cast<int>(notchFreqHz / 100.0f) / 10.0f
                << " kHz followed by ultrasonic rebound (likely upsampling aliasing or HF synthesis).";
             out.explanation = ss.str();
+            det << "Heuristic Rule\t87% weight\tDeep CD-Nyquist V-notch + ultrasonic rebound matches SRC aliasing/SBR.\n";
         } else {
             out.verdict = ForensicVerdict::TRUE_HIRES;
             out.confidence = 0.90f;
@@ -148,6 +185,7 @@ CutoffAnalysis CutoffDetector::analyze(
             ss << "Continuous spectral content up to "
                << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
             out.explanation = ss.str();
+            det << "Heuristic Rule\t90% weight\tContinuous >24.5 kHz spectrum without a CD-Nyquist V-notch.\n";
         }
     } else if (sampleRate == 48000 && detectedCutoff < 22200.0f) {
         out.verdict = ForensicVerdict::CD_QUALITY;
@@ -157,12 +195,15 @@ CutoffAnalysis CutoffDetector::analyze(
            << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
            << " kHz ceiling) inside a 48 kHz container.";
         out.explanation = ss.str();
+        det << "Heuristic Rule\t90% weight\tLossless 48 kHz container with spectral ceiling at 20.5–22.2 kHz.\n";
     } else {
         out.verdict = ForensicVerdict::CD_QUALITY;
         out.confidence = 0.92f;
         out.explanation = "Full-bandwidth 44.1/48 kHz lossless audio.";
+        det << "Heuristic Rule\t92% weight\tLossless <=48 kHz stream holding energy above 20.5 kHz / 22.2 kHz gate.\n";
     }
 
+    out.confidenceDetails = det.str();
     return out;
 }
 

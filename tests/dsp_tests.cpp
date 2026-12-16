@@ -42,6 +42,8 @@ int main() {
                   << " Hz verdict=" << static_cast<int>(res.verdict) << "\n";
         assert(res.verdict == qaudio::ForensicVerdict::TRUE_HIRES);
         assert(res.detectedCutoffHz > 38000.0f);
+        assert(!res.confidenceDetails.empty());
+        assert(res.confidenceDetails.find("Heuristic Rule") != std::string::npos);
     }
 
     // 2. Upsampled 44.1 kHz CD (sweep capped at 21.8 kHz) in 96 kHz container -> UPSAMPLED_CD

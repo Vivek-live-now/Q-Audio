@@ -21,19 +21,29 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.WarningAmber
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,10 +75,12 @@ fun VerdictCard(
     isPlaying: Boolean = false,
     onPreviousTrack: (() -> Unit)? = null,
     onNextTrack: (() -> Unit)? = null,
+    onAnalyzeNewFile: (() -> Unit)? = null,
     onCompareNullTest: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
+    var showConfidenceSheet by remember(result) { mutableStateOf(false) }
     val statusColor = when (result.verdict) {
         ForensicVerdict.TRUE_HIRES, ForensicVerdict.CD_QUALITY -> QAudioColors.LabTeal
         ForensicVerdict.UPSAMPLED_CD, ForensicVerdict.INCONCLUSIVE -> QAudioColors.StatusWarning
@@ -112,32 +124,34 @@ fun VerdictCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(statusColor.copy(alpha = 0.18f))
-                        .glossaryTrigger("cutoff")
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Text(
-                        text = result.verdict.label,
-                        color = statusColor,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(statusColor.copy(alpha = 0.18f))
+                            .glossaryTrigger("cutoff")
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = result.verdict.label,
+                            color = statusColor,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    ConfidenceBadge(
+                        confidence = result.confidence,
+                        accent = dynTheme.accent,
+                        onClick = { showConfidenceSheet = true }
                     )
                 }
 
                 if (queueTotal > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (result.fileSizeBytes > 0L) {
-                            Text(
-                                text = formatFileSizeCompact(result.fileSizeBytes),
-                                style = MonoReadoutStyle,
-                                fontSize = 11.sp,
-                                color = QAudioColors.TextSecondary,
-                                modifier = Modifier.padding(end = 6.dp)
-                            )
-                        }
                         IconButton(
                             onClick = { onPreviousTrack?.invoke() },
                             modifier = Modifier.size(30.dp)
@@ -165,15 +179,9 @@ fun VerdictCard(
                             )
                         }
                     }
-                } else {
+                } else if (result.fileSizeBytes > 0L) {
                     Text(
-                        text = buildString {
-                            if (result.fileSizeBytes > 0L) {
-                                append(formatFileSizeCompact(result.fileSizeBytes))
-                                append(" • ")
-                            }
-                            append(String.format(Locale.US, "%.0f%% conf", result.confidence * 100f))
-                        },
+                        text = formatFileSizeCompact(result.fileSizeBytes),
                         style = MonoReadoutStyle,
                         fontSize = 12.sp,
                         color = QAudioColors.TextSecondary
@@ -257,33 +265,268 @@ fun VerdictCard(
                 )
             }
 
-            if (onCompareNullTest != null) {
+            if (onAnalyzeNewFile != null || onCompareNullTest != null) {
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(dynTheme.secondaryAccent.copy(alpha = 0.16f))
-                        .border(1.dp, dynTheme.secondaryAccent.copy(alpha = 0.34f), RoundedCornerShape(12.dp))
-                        .clickable { onCompareNullTest() }
-                        .padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.CompareArrows,
-                        contentDescription = null,
-                        tint = dynTheme.secondaryAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "Compare with another file (Null Test)",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = dynTheme.secondaryAccent
-                    )
+                    if (onAnalyzeNewFile != null) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(dynTheme.accent.copy(alpha = 0.14f))
+                                .border(1.dp, dynTheme.accent.copy(alpha = 0.34f), RoundedCornerShape(12.dp))
+                                .clickable { onAnalyzeNewFile() }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.AudioFile,
+                                contentDescription = null,
+                                tint = dynTheme.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Analyze File",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = dynTheme.accent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (onCompareNullTest != null) {
+                        Row(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(dynTheme.secondaryAccent.copy(alpha = 0.16f))
+                                .border(1.dp, dynTheme.secondaryAccent.copy(alpha = 0.34f), RoundedCornerShape(12.dp))
+                                .clickable { onCompareNullTest() }
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.CompareArrows,
+                                contentDescription = null,
+                                tint = dynTheme.secondaryAccent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Null Test",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = dynTheme.secondaryAccent,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    if (showConfidenceSheet) {
+        ConfidenceBreakdownSheet(
+            result = result,
+            statusColor = statusColor,
+            onDismiss = { showConfidenceSheet = false }
+        )
+    }
+}
+
+@Composable
+private fun ConfidenceBadge(
+    confidence: Float,
+    accent: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(50))
+            .background(QAudioColors.ViewportBlack.copy(alpha = 0.72f))
+            .border(1.dp, accent.copy(alpha = 0.35f), RoundedCornerShape(50))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 9.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = String.format(Locale.US, "%.0f%% conf", confidence * 100f),
+            style = MonoReadoutStyle,
+            fontSize = 11.sp,
+            color = QAudioColors.TextPrimary
+        )
+        Icon(
+            imageVector = Icons.Default.Info,
+            contentDescription = "Explain forensic confidence score",
+            tint = accent,
+            modifier = Modifier.size(13.dp)
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConfidenceBreakdownSheet(
+    result: NativeAnalysisResult,
+    statusColor: Color,
+    onDismiss: () -> Unit
+) {
+    val dynTheme = LocalDynamicLabTheme.current
+    val rows = remember(result) {
+        result.confidenceFactorRows.ifEmpty {
+            listOf(
+                Triple(
+                    "Codec Classification",
+                    if (result.isLosslessCodec) "Lossless (${result.codecName.uppercase(Locale.US)})"
+                    else "Lossy (${result.codecName.uppercase(Locale.US)})",
+                    "Evaluated from stream header codec type."
+                ),
+                Triple(
+                    "Detected Ceiling",
+                    String.format(Locale.US, "%.1f kHz", result.detectedCutoffHz / 1000f),
+                    "Highest active spectral band above adaptive cutoff floor."
+                ),
+                Triple(
+                    "PCM Bit Activity",
+                    "${result.effectiveBits}/${result.containerBits}-bit",
+                    if (result.isFake24Bit) "Lower 8 LSBs inactive (padded 16-bit)." else "Active LSB entropy verified."
+                )
+            )
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = QAudioColors.SurfaceContainer
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .background(statusColor.copy(alpha = 0.18f))
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = result.verdict.label,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = statusColor
+                    )
+                }
+                Text(
+                    text = String.format(Locale.US, "Heuristic Score: %.0f%%", result.confidence * 100f),
+                    style = MonoReadoutStyle,
+                    fontWeight = FontWeight.Bold,
+                    color = dynTheme.accent
+                )
+            }
+
+            Text(
+                text = "What Contributed to This Score",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+                color = QAudioColors.TextPrimary
+            )
+
+            // Explicit non-probabilistic calibration disclaimer
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, QAudioColors.StatusWarning.copy(alpha = 0.45f)),
+                colors = CardDefaults.cardColors(containerColor = QAudioColors.StatusWarning.copy(alpha = 0.10f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.WarningAmber,
+                        contentDescription = null,
+                        tint = QAudioColors.StatusWarning,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(
+                            text = "Heuristic Indicator — Not a Calibrated Probability",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = QAudioColors.StatusWarning
+                        )
+                        Text(
+                            text = "This percentage is a deterministic rule weight reflecting how strongly DSP thresholds matched a forensic pattern—not a statistical probability of studio authenticity. Dark mixes, warm analog tape masters, or soft solo instruments can roll off naturally below ultrasonic thresholds.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = QAudioColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            Text(
+                text = "MEASURED INPUTS & DECISION GATES",
+                style = MaterialTheme.typography.labelSmall,
+                color = QAudioColors.TextSecondary
+            )
+
+            rows.forEach { (metric, value, note) ->
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(containerColor = QAudioColors.ViewportBlack)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = metric,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = QAudioColors.TextPrimary,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = value,
+                                style = MonoReadoutStyle,
+                                fontSize = 12.sp,
+                                color = dynTheme.secondaryAccent
+                            )
+                        }
+                        Text(
+                            text = note,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = QAudioColors.TextSecondary
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(16.dp))
         }
     }
 }

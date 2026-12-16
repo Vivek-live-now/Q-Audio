@@ -69,10 +69,21 @@ class NativeAnalysisResult(
     val rawMetadataTags: Array<String> = emptyArray(),
     val momentaryLufsTimeline: FloatArray = FloatArray(0),
     val blockPeakDbfsTimeline: FloatArray = FloatArray(0),
-    val liveBitActivitySlices: FloatArray = FloatArray(0)
+    val liveBitActivitySlices: FloatArray = FloatArray(0),
+    val confidenceDetails: String = ""
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)
+
+    val confidenceFactorRows: List<Triple<String, String, String>>
+        get() = confidenceDetails
+            .lineSequence()
+            .filter { it.isNotBlank() }
+            .mapNotNull { line ->
+                val parts = line.split('\t')
+                if (parts.size >= 3) Triple(parts[0], parts[1], parts[2]) else null
+            }
+            .toList()
 
     val embeddedTags: List<Pair<String, String>>
         get() = rawMetadataTags.mapNotNull { entry ->

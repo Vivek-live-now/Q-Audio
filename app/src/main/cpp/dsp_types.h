@@ -51,6 +51,7 @@ struct CutoffAnalysis {
     float confidence = 0.0f; // 0.0 .. 1.0
     float ultrasonicEnergyDb = -120.0f;
     std::string explanation;
+    std::string confidenceDetails;
 };
 
 struct SpectrogramData {
