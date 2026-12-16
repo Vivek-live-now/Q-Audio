@@ -1,8 +1,11 @@
 package com.qaudio.ui.components
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +27,7 @@ import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -53,6 +57,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -66,6 +72,7 @@ import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeNullTestResult
 import com.qaudio.nativebridge.NullTestVerdict
 import com.qaudio.ui.NullTestUiState
+import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
@@ -91,6 +98,7 @@ fun NullTestDialog(
     var graphTab by remember { mutableIntStateOf(0) } // 0 = Diff Spectro, 1 = Diff RTA, 2 = Timeline
     var diffFullScreen by remember { mutableIntStateOf(0) }
     var activeGlossaryKey by remember { mutableStateOf<String?>(null) }
+    val context = LocalContext.current
 
     Dialog(
         onDismissRequest = {
@@ -144,6 +152,23 @@ fun NullTestDialog(
                     )
                 }
                 if (state is NullTestUiState.Success) {
+                    IconButton(onClick = {
+                        val report = buildNullTestReport(state)
+                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Q-Audio Null Test: ${state.fileNameA} vs ${state.fileNameB}")
+                            putExtra(Intent.EXTRA_TEXT, report)
+                        }
+                        runCatching {
+                            context.startActivity(Intent.createChooser(shareIntent, "Share Null Test Report"))
+                        }
+                    }) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "Share Null Report",
+                            tint = QAudioColors.TextPrimary
+                        )
+                    }
                     IconButton(onClick = { diffFullScreen = if (diffFullScreen == 1) 0 else 1 }) {
                         Icon(
                             imageVector = if (diffFullScreen == 1) Icons.Default.FullscreenExit else Icons.Default.Fullscreen,
@@ -259,7 +284,11 @@ fun NullTestDialog(
                                     dbFloor = dbFloor,
                                     isFullScreen = true
                                 )
-                                else -> DiffTimelineCard(result = r, isFullScreen = true)
+                                else -> DiffTimelineCard(
+                                    result = r,
+                                    diffProgress = diffProgress,
+                                    isFullScreen = true
+                                )
                             }
                         }
                     } else {
@@ -485,7 +514,11 @@ fun NullTestDialog(
                                     dbFloor = dbFloor,
                                     isFullScreen = false
                                 )
-                                else -> DiffTimelineCard(result = r, isFullScreen = false)
+                                else -> DiffTimelineCard(
+                                    result = r,
+                                    diffProgress = diffProgress,
+                                    isFullScreen = false
+                                )
                             }
                         }
                     }
@@ -720,10 +753,13 @@ private fun ScoreRow(
 @Composable
 private fun DiffTimelineCard(
     result: NativeNullTestResult,
+    diffProgress: Float = 0f,
     isFullScreen: Boolean
 ) {
+    val dynTheme = LocalDynamicLabTheme.current
     val peakSec = result.maxDiffTimeSeconds.toInt().coerceAtLeast(0)
     val peakTimeStr = String.format(Locale.US, "%d:%02d", peakSec / 60, peakSec % 60)
+    var scrubFraction by remember(result) { mutableStateOf<Float?>(null) }
 
     val cardMod = if (isFullScreen) {
         Modifier
@@ -750,12 +786,25 @@ private fun DiffTimelineCard(
                     style = MaterialTheme.typography.titleSmall,
                     color = QAudioColors.TextPrimary
                 )
-                Text(
-                    text = String.format(Locale.US, "Peak @ %s: %.1f dB", peakTimeStr, result.maxDiffRelDb),
-                    style = MonoReadoutStyle,
-                    fontSize = 11.sp,
-                    color = QAudioColors.StatusWarning
-                )
+                val frac = scrubFraction
+                if (frac != null && result.diffTimelineDb.isNotEmpty()) {
+                    val pts = result.diffTimelineDb
+                    val idx = (frac * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
+                    val tSec = (result.overlapDurationSeconds * frac).roundToInt().coerceAtLeast(0)
+                    Text(
+                        text = String.format(Locale.US, "%d:%02d • %.1f dB", tSec / 60, tSec % 60, pts[idx]),
+                        style = MonoReadoutStyle,
+                        fontSize = 11.sp,
+                        color = dynTheme.accent
+                    )
+                } else {
+                    Text(
+                        text = String.format(Locale.US, "Peak @ %s: %.1f dB", peakTimeStr, result.maxDiffRelDb),
+                        style = MonoReadoutStyle,
+                        fontSize = 11.sp,
+                        color = QAudioColors.StatusWarning
+                    )
+                }
             }
 
             Row(
@@ -785,6 +834,23 @@ private fun DiffTimelineCard(
                         .fillMaxSize()
                         .clip(RoundedCornerShape(8.dp))
                         .background(QAudioColors.ViewportBlack)
+                        .pointerInput(result) {
+                            detectTapGestures { offset ->
+                                if (size.width > 0) {
+                                    scrubFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                                }
+                            }
+                        }
+                        .pointerInput(result) {
+                            detectHorizontalDragGestures(
+                                onHorizontalDrag = { change, _ ->
+                                    change.consume()
+                                    if (size.width > 0) {
+                                        scrubFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                                    }
+                                }
+                            )
+                        }
                 ) {
                     for (i in 1..3) {
                         val y = size.height * (i / 4f)
@@ -805,7 +871,33 @@ private fun DiffTimelineCard(
                             val y = size.height * (1f - norm)
                             if (idx == 0) linePath.moveTo(x, y) else linePath.lineTo(x, y)
                         }
-                        drawPath(linePath, color = QAudioColors.LabCyan, style = Stroke(width = 2.5f))
+                        drawPath(linePath, color = dynTheme.accent, style = Stroke(width = 2.5f))
+                    }
+
+                    if (diffProgress > 0f) {
+                        val px = diffProgress.coerceIn(0f, 1f) * size.width
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.7f),
+                            start = Offset(px, 0f),
+                            end = Offset(px, size.height),
+                            strokeWidth = 1.5f
+                        )
+                    }
+
+                    scrubFraction?.let { frac ->
+                        val sx = frac * size.width
+                        drawLine(
+                            color = dynTheme.secondaryAccent.copy(alpha = 0.85f),
+                            start = Offset(sx, 0f),
+                            end = Offset(sx, size.height),
+                            strokeWidth = 1.5f
+                        )
+                        if (pts.isNotEmpty()) {
+                            val idx = (frac * (pts.size - 1)).roundToInt().coerceIn(0, pts.lastIndex)
+                            val norm = ((pts[idx] + 120f) / 120f).coerceIn(0f, 1f)
+                            val sy = size.height * (1f - norm)
+                            drawCircle(color = dynTheme.secondaryAccent, radius = 5f, center = Offset(sx, sy))
+                        }
                     }
                 }
             }
@@ -857,5 +949,43 @@ private fun NullMetricCell(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+private fun buildNullTestReport(state: NullTestUiState.Success): String {
+    val r = state.result
+    val chLabel = when (state.channelMode) {
+        1 -> "Ch 1 (Left)"
+        2 -> "Ch 2 (Right)"
+        else -> "Stereo Mix"
+    }
+    val peakSec = r.maxDiffTimeSeconds.toInt().coerceAtLeast(0)
+    return buildString {
+        appendLine("Q-Audio Null Test Forensic Report")
+        appendLine("==============================")
+        appendLine("File A: ${state.fileNameA}")
+        appendLine("File B: ${state.fileNameB}")
+        appendLine("Channel: $chLabel")
+        appendLine("Verdict: ${r.verdict.label}")
+        appendLine(String.format(Locale.US, "Null Depth: %.2f dB (RMS residual %.2f dBFS)", r.nullDepthDb, r.diffRmsDbfs))
+        appendLine(String.format(Locale.US, "Peak Residual: %.2f dB @ %d:%02d", r.maxDiffRelDb, peakSec / 60, peakSec % 60))
+        appendLine(String.format(Locale.US, "Correlation: %.6f", r.correlation))
+        appendLine(
+            String.format(
+                Locale.US,
+                "Alignment: %d samples + %+.3f sub-sample (%+.3f ms) @ %d Hz",
+                r.offsetSamples,
+                r.fractionalOffsetSamples,
+                r.offsetMs,
+                r.targetSampleRate
+            )
+        )
+        appendLine(String.format(Locale.US, "Gain Match: %+.3f dB • Polarity: %s", r.gainMatchDb, if (r.polarityInverted) "Inverted" else "Normal"))
+        state.resultA?.let { a ->
+            appendLine(String.format(Locale.US, "A Specs: %s | %.1f kHz %d-bit | %.1f LUFS | %+.2f dBTP | DR%d | %d clips", a.codecName, a.sampleRate / 1000f, a.containerBits, a.integratedLufs, a.truePeakDbtp, a.drScore, a.clippedSamples))
+        }
+        state.resultB?.let { b ->
+            appendLine(String.format(Locale.US, "B Specs: %s | %.1f kHz %d-bit | %.1f LUFS | %+.2f dBTP | DR%d | %d clips", b.codecName, b.sampleRate / 1000f, b.containerBits, b.integratedLufs, b.truePeakDbtp, b.drScore, b.clippedSamples))
+        }
     }
 }

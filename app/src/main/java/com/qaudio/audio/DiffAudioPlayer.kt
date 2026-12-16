@@ -31,6 +31,7 @@ class DiffAudioPlayer(private val scope: CoroutineScope) {
     private var sampleRate: Int = 44100
     private var totalFrames: Long = 0L
     @Volatile private var currentFrame: Long = 0L
+    @Volatile private var seekGeneration: Long = 0L
     private var playJob: Job? = null
 
     fun load(pcmFloatFile: File?, sampleRateHz: Int) {
@@ -50,6 +51,7 @@ class DiffAudioPlayer(private val scope: CoroutineScope) {
         if (totalFrames <= 0L) return
         val clamped = fraction.coerceIn(0f, 1f)
         currentFrame = (totalFrames * clamped).toLong().coerceIn(0L, totalFrames - 1L)
+        seekGeneration++
         _progress.value = clamped
     }
 
@@ -110,6 +112,7 @@ class DiffAudioPlayer(private val scope: CoroutineScope) {
                     val byteBuf = ByteBuffer.wrap(rawBytes).order(ByteOrder.nativeOrder())
 
                     while (isActive && _isPlaying.value) {
+                        val genAtRead = seekGeneration
                         val pos = currentFrame
                         if (pos >= totalFrames) {
                             currentFrame = 0L
@@ -137,8 +140,15 @@ class DiffAudioPlayer(private val scope: CoroutineScope) {
                         }
 
                         track.write(outFloats, 0, framesRead, AudioTrack.WRITE_BLOCKING)
-                        currentFrame = (pos + framesRead).coerceAtMost(totalFrames)
-                        _progress.value = (currentFrame.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f)
+                        if (genAtRead != seekGeneration) {
+                            // Flush stale audio frames so playback jumps immediately to new seek target
+                            track.pause()
+                            track.flush()
+                            track.play()
+                        } else {
+                            currentFrame = (pos + framesRead).coerceAtMost(totalFrames)
+                            _progress.value = (currentFrame.toFloat() / totalFrames.toFloat()).coerceIn(0f, 1f)
+                        }
                     }
                 }
             } catch (_: Throwable) {

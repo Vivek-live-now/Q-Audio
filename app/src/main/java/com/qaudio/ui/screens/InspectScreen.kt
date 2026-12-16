@@ -576,15 +576,28 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                                 )
                                             }
                                         }
-                                        IconButton(
-                                            onClick = { viewModel.exportSpectrogramPng(context) },
-                                            modifier = Modifier.size(36.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Download,
-                                                contentDescription = "Export Spectrogram PNG",
-                                                tint = animatedTheme.secondaryAccent
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { viewModel.exportSpectrogramPng(context) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Download,
+                                                    contentDescription = "Export Spectrogram PNG",
+                                                    tint = animatedTheme.secondaryAccent
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { activeGlossaryKey = "spectrogram" },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.HelpOutline,
+                                                    contentDescription = "Spectrogram Guide",
+                                                    tint = QAudioColors.TextSecondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
                                         }
                                     }
                                     SpectrogramCanvas(

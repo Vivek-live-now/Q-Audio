@@ -343,6 +343,90 @@ object ForensicGlossaryCatalog {
             }
         ),
         GlossaryEntry(
+            key = "spectrogram",
+            title = "STFT Spectrogram",
+            category = "Frequency Forensics",
+            meaning = "Short-Time Fourier Transform (Hann-windowed FFT) plots frequency vertically vs time horizontally and amplitude as brightness/color. Sharp horizontal brick walls at 16–20 kHz or a 21.5 kHz CD-Nyquist V-notch prove lossy or upsampled origins.",
+            targets = "Genuine Hi-Res: Energy slopes naturally >24 kHz • Red Book CD: Brick wall near 22.05 kHz",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(
+                        Locale.US,
+                        "Displaying 0–%.1f kHz • Detected cutoff %.1f kHz (%s).",
+                        it.maxFreqHz / 1000f,
+                        it.cutoffHz / 1000f,
+                        it.verdict.label
+                    )
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "rta",
+            title = "RTA Spectrum (Peak vs Mean)",
+            category = "Frequency Forensics",
+            meaning = "Real-Time Analyzer plots FFT magnitude vs frequency across the full song. The bright Peak trace shows maximum bin energy at any moment; the secondary Mean trace shows time-averaged spectral balance.",
+            targets = "Natural Master: Smooth downward roll-off • Lossy/Upsampled: Sudden cliff then flat floor",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(
+                        Locale.US,
+                        "Cutoff near %.1f kHz (Nyquist %.1f kHz), ultrasonic RMS %.1f dBFS.",
+                        it.cutoffHz / 1000f,
+                        it.maxFreqHz / 1000f,
+                        it.ultrasonicEnergyDb
+                    )
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "ebu_r128",
+            title = "EBU R128 / ITU-R BS.1770-4",
+            category = "Loudness Standards",
+            meaning = "International broadcast loudness standard using K-weighting filters (approximating human ear sensitivity) and dual-stage gating (-70 LUFS absolute, -10 LU relative) to measure perceived loudness, True Peak, and LRA.",
+            targets = "Apple Music: -16 LUFS / -1 dBTP • Spotify: -14 LUFS • EBU Broadcast: -23 LUFS",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(
+                        Locale.US,
+                        "Measured %.1f LUFS Integrated, %+.2f dBTP True Peak, %.1f LU LRA.",
+                        it.integratedLufs,
+                        it.truePeakDbtp,
+                        it.loudnessRangeLu
+                    )
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "vectorscope",
+            title = "Vectorscope / Lissajous Phase",
+            category = "Stereo Forensics",
+            meaning = "Projects Left vs Right waveform samples rotated 45° so vertical = Mid (L+R) center mono and horizontal = Side (L−R) stereo difference. A razor-thin vertical line means mono; a balanced diamond cloud means natural stereo.",
+            targets = "Thin vertical line: Mono / Fake Stereo • Upright cloud: Healthy Stereo • Flat horizontal fan: Phase cancellation",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(
+                        Locale.US,
+                        "Image status: %s (corr %+.3f, M/S %+.1f dB).",
+                        it.stereoStatusLabel.ifBlank { "Stereo" },
+                        it.stereoCorrelation,
+                        it.midSideRatioDb
+                    )
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "bit_activity",
+            title = "PCM Bit-Activity Chart",
+            category = "Bit-Depth Forensics",
+            meaning = "Measures how often each PCM bit from Bit 1 (LSB) up to Bit 24/32 (MSB) switches between 0 and 1. Real 24-bit recordings carry continuous dither/noise down to the LSBs; zero-padded 16-bit files have dead lower bits.",
+            targets = "True 24-bit: LSBs show activity • Zero-padded 16-in-24: Dead lower 8 bits near zero",
+            liveInsight = { res, _ ->
+                res?.let {
+                    "${it.effectiveBits}-bit active out of ${it.containerBits}-bit container (${if (it.isFake24Bit) "zero-padded 16-bit detected" else "normal LSB entropy"})."
+                }
+            }
+        ),
+        GlossaryEntry(
             key = "null_depth",
             title = "Null Depth (A − B Residual)",
             category = "Null Test Forensics",

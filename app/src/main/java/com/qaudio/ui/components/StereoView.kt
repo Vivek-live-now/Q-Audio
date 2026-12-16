@@ -83,15 +83,27 @@ fun StereoView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Vectorscope & Phase",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = QAudioColors.TextPrimary
-                    )
+                    Row(
+                        modifier = Modifier.glossaryTrigger("vectorscope"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Vectorscope & Phase",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = QAudioColors.TextPrimary
+                        )
+                        Text(
+                            text = "?",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = QAudioColors.TextSecondary
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))
                             .background(statusColor.copy(alpha = 0.18f))
+                            .glossaryTrigger("correlation")
                             .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Text(

@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
+import android.os.Build
 import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.ui.graphics.ImageBitmap
@@ -136,6 +137,10 @@ class InspectViewModel : ViewModel() {
     private var cachedNullResultB: NativeAnalysisResult? = null
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
+    private var seekFallbackJob: Job? = null
+    private var seekToken: Long = 0L
+    @Volatile private var isSeeking: Boolean = false
+    private var resumeAfterSeek: Boolean = false
     private var batchJob: Job? = null
     @Volatile private var batchScanGen: Long = 0L
 
@@ -206,6 +211,36 @@ class InspectViewModel : ViewModel() {
         }
     }
 
+    private fun seekPlayerToMs(player: MediaPlayer, targetMs: Int) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            player.seekTo(targetMs.toLong(), MediaPlayer.SEEK_CLOSEST)
+        } else {
+            player.seekTo(targetMs)
+        }
+    }
+
+    private fun scheduleSeekFallback(player: MediaPlayer, token: Long) {
+        seekFallbackJob?.cancel()
+        seekFallbackJob = viewModelScope.launch {
+            delay(750L)
+            if (isSeeking && seekToken == token && mediaPlayer === player) {
+                isSeeking = false
+                if (resumeAfterSeek) {
+                    resumeAfterSeek = false
+                    try {
+                        if (!player.isPlaying) {
+                            player.start()
+                        }
+                        _isPlaying.value = true
+                        startProgressLoop()
+                    } catch (_: Throwable) {
+                        _isPlaying.value = false
+                    }
+                }
+            }
+        }
+    }
+
     private fun ensurePlayer(context: Context): MediaPlayer? {
         mediaPlayer?.let { return it }
         val uri = lastUri ?: return null
@@ -213,7 +248,29 @@ class InspectViewModel : ViewModel() {
             MediaPlayer().apply {
                 setDataSource(context.applicationContext, uri)
                 prepare()
+                setOnSeekCompleteListener { mp ->
+                    if (mediaPlayer !== mp) return@setOnSeekCompleteListener
+                    seekFallbackJob?.cancel()
+                    seekFallbackJob = null
+                    isSeeking = false
+                    val dur = mp.duration
+                    if (dur > 0) {
+                        _playbackProgress.value = (mp.currentPosition.toFloat() / dur).coerceIn(0f, 1f)
+                    }
+                    if (resumeAfterSeek) {
+                        resumeAfterSeek = false
+                        if (!mp.isPlaying) {
+                            mp.start()
+                        }
+                        _isPlaying.value = true
+                        startProgressLoop()
+                    }
+                }
                 setOnCompletionListener {
+                    seekFallbackJob?.cancel()
+                    seekFallbackJob = null
+                    isSeeking = false
+                    resumeAfterSeek = false
                     _isPlaying.value = false
                     _playbackProgress.value = 0f
                     progressJob?.cancel()
@@ -227,19 +284,30 @@ class InspectViewModel : ViewModel() {
 
     fun togglePlayPause(context: Context) {
         val player = ensurePlayer(context) ?: return
-        if (player.isPlaying) {
-            player.pause()
+        if (player.isPlaying || resumeAfterSeek) {
+            seekFallbackJob?.cancel()
+            seekFallbackJob = null
+            isSeeking = false
+            resumeAfterSeek = false
+            if (player.isPlaying) {
+                player.pause()
+            }
             _isPlaying.value = false
             progressJob?.cancel()
         } else {
             val dur = player.duration
             val targetMs = if (dur > 0) (_playbackProgress.value * dur).toInt() else 0
-            if (targetMs > 0 && kotlin.math.abs(player.currentPosition - targetMs) > 250) {
-                player.seekTo(targetMs)
+            if (targetMs > 0 && kotlin.math.abs(player.currentPosition - targetMs) > 200) {
+                isSeeking = true
+                resumeAfterSeek = true
+                val token = ++seekToken
+                seekPlayerToMs(player, targetMs)
+                scheduleSeekFallback(player, token)
+            } else {
+                player.start()
+                _isPlaying.value = true
+                startProgressLoop()
             }
-            player.start()
-            _isPlaying.value = true
-            startProgressLoop()
         }
     }
 
@@ -248,9 +316,20 @@ class InspectViewModel : ViewModel() {
         _playbackProgress.value = clamped
         val player = ensurePlayer(context) ?: return
         val dur = player.duration
-        if (dur > 0) {
-            player.seekTo((dur * clamped).toInt())
+        if (dur <= 0) return
+
+        val targetMs = (dur * clamped).toInt().coerceIn(0, dur)
+        val shouldPlay = player.isPlaying || _isPlaying.value || resumeAfterSeek
+        isSeeking = true
+        resumeAfterSeek = shouldPlay
+        val token = ++seekToken
+
+        if (player.isPlaying) {
+            progressJob?.cancel()
+            player.pause()
         }
+        seekPlayerToMs(player, targetMs)
+        scheduleSeekFallback(player, token)
     }
 
     private fun startProgressLoop() {
@@ -258,7 +337,7 @@ class InspectViewModel : ViewModel() {
         progressJob = viewModelScope.launch {
             while (isActive) {
                 val player = mediaPlayer
-                if (player != null && player.isPlaying && player.duration > 0) {
+                if (!isSeeking && player != null && player.isPlaying && player.duration > 0) {
                     _playbackProgress.value = (player.currentPosition.toFloat() / player.duration).coerceIn(0f, 1f)
                 }
                 delay(50L)
@@ -267,6 +346,10 @@ class InspectViewModel : ViewModel() {
     }
 
     private fun stopPlayback() {
+        seekFallbackJob?.cancel()
+        seekFallbackJob = null
+        isSeeking = false
+        resumeAfterSeek = false
         progressJob?.cancel()
         progressJob = null
         mediaPlayer?.release()

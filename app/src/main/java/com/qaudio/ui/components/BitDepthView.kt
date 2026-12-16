@@ -6,7 +6,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -23,7 +28,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,6 +40,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -65,12 +74,26 @@ fun BitDepthView(
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             val chartMod = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(260.dp)
-            Text(
-                text = "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)",
-                style = MaterialTheme.typography.titleSmall,
-                color = QAudioColors.TextPrimary,
-                modifier = Modifier.glossaryTrigger("true_bits")
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glossaryTrigger("bit_activity"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = QAudioColors.TextPrimary,
+                    modifier = Modifier.weight(1f)
+                )
+                Text(
+                    text = "?",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = QAudioColors.TextSecondary,
+                    modifier = Modifier.padding(start = 6.dp)
+                )
+            }
             Spacer(modifier = Modifier.height(12.dp))
 
             val bits = result.containerBits.coerceIn(8, 32)
@@ -127,11 +150,72 @@ fun SpectrumRtaView(
             .clip(RoundedCornerShape(12.dp))
     }
 
+    var scrubFraction by remember(result) { mutableStateOf<Float?>(null) }
+
     Column(
         modifier = containerMod
             .background(Color.Black)
             .padding(8.dp)
     ) {
+        // RTA header + interactive crosshair readout + Glossary trigger
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 36.dp, bottom = 6.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                modifier = Modifier.glossaryTrigger("rta"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "RTA",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QAudioColors.TextPrimary
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(dynTheme.accent))
+                    Text("Peak", fontSize = 10.sp, color = QAudioColors.TextSecondary)
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(dynTheme.secondaryAccent.copy(alpha = 0.8f))
+                    )
+                    Text("Mean", fontSize = 10.sp, color = QAudioColors.TextSecondary)
+                }
+                Text("?", fontSize = 11.sp, color = QAudioColors.TextSecondary)
+            }
+
+            val frac = scrubFraction
+            if (frac != null && result.peakSpectrumDb.isNotEmpty()) {
+                val peak = result.peakSpectrumDb
+                val mean = result.meanSpectrumDb
+                val idx = (frac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                val freqKhz = (result.maxFreqHz * frac) / 1000f
+                val pDb = peak[idx]
+                val mDb = mean.getOrElse(idx) { dbFloor }
+                Text(
+                    text = String.format(Locale.US, "%.1fkHz P:%.1f M:%.1f dB", freqKhz, pDb, mDb),
+                    style = MonoReadoutStyle,
+                    fontSize = 10.sp,
+                    color = dynTheme.accent
+                )
+            } else {
+                Text(
+                    text = "Tap/drag to inspect",
+                    fontSize = 10.sp,
+                    color = QAudioColors.TextSecondary
+                )
+            }
+        }
+
         Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
             // dB Y-axis
             Column(
@@ -159,6 +243,24 @@ fun SpectrumRtaView(
                     .weight(1f)
                     .fillMaxHeight()
                     .background(QAudioColors.ViewportBlack)
+                    .pointerInput(result) {
+                        detectTapGestures { offset ->
+                            if (size.width > 0) {
+                                scrubFraction = (offset.x / size.width).coerceIn(0f, 1f)
+                            }
+                        }
+                    }
+                    .pointerInput(result) {
+                        detectHorizontalDragGestures(
+                            onDragEnd = {},
+                            onHorizontalDrag = { change, _ ->
+                                change.consume()
+                                if (size.width > 0) {
+                                    scrubFraction = (change.position.x / size.width).coerceIn(0f, 1f)
+                                }
+                            }
+                        )
+                    }
             ) {
                 val peak = result.peakSpectrumDb
                 val mean = result.meanSpectrumDb
@@ -199,6 +301,23 @@ fun SpectrumRtaView(
 
                 drawPath(peakPath, color = dynTheme.accent, style = Stroke(width = 2.5f))
                 drawPath(meanPath, color = dynTheme.secondaryAccent.copy(alpha = 0.78f), style = Stroke(width = 2f))
+
+                scrubFraction?.let { frac ->
+                    val x = frac * size.width
+                    val idx = (frac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                    val pNorm = ((peak[idx] - dbFloor) / range).coerceIn(0f, 1f)
+                    val mNorm = ((mean.getOrElse(idx) { dbFloor } - dbFloor) / range).coerceIn(0f, 1f)
+                    val py = size.height * (1f - pNorm)
+                    val my = size.height * (1f - mNorm)
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.55f),
+                        start = Offset(x, 0f),
+                        end = Offset(x, size.height),
+                        strokeWidth = 1.5f
+                    )
+                    drawCircle(color = dynTheme.accent, radius = 5f, center = Offset(x, py))
+                    drawCircle(color = dynTheme.secondaryAccent, radius = 4f, center = Offset(x, my))
+                }
             }
         }
 

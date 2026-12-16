@@ -79,11 +79,26 @@ fun LoudnessView(
             colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
-                Text(
-                    text = "EBU R128 / ITU-R BS.1770-4 Loudness & Dynamics",
-                    style = MaterialTheme.typography.titleSmall,
-                    color = QAudioColors.TextPrimary
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glossaryTrigger("ebu_r128"),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "EBU R128 / ITU-R BS.1770-4 Loudness & Dynamics",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = QAudioColors.TextPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Text(
+                        text = "?",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = QAudioColors.TextSecondary,
+                        modifier = Modifier.padding(start = 6.dp)
+                    )
+                }
                 Spacer(modifier = Modifier.height(14.dp))
 
                 Row(
