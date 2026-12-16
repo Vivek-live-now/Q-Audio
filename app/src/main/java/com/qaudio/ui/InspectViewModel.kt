@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qaudio.audio.DiffAudioPlayer
+import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeAudioEngine
 import com.qaudio.nativebridge.NativeNullTestResult
