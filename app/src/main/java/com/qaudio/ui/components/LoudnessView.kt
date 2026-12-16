@@ -1,5 +1,8 @@
 package com.qaudio.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +23,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.NativeAnalysisResult
+import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
@@ -40,6 +45,7 @@ fun LoudnessView(
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val dynTheme = LocalDynamicLabTheme.current
     val drColor = when {
         result.drScore >= 10 -> QAudioColors.LabTeal
         result.drScore >= 6 -> QAudioColors.StatusWarning
@@ -47,10 +53,17 @@ fun LoudnessView(
     }
     val tpColor = if (result.truePeakDbtp > 0.0f) QAudioColors.StatusDanger else QAudioColors.LabTeal
 
+    val targetNorm = ((result.integratedLufs + 40f) / 40f).coerceIn(0f, 1f)
+    val animNorm by animateFloatAsState(
+        targetValue = targetNorm,
+        animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
+        label = "lufsNorm"
+    )
+
     val rootMod = if (isFullScreen) {
         modifier
             .fillMaxSize()
-            .background(QAudioColors.SurfaceGraphite)
+            .background(dynTheme.backdropBottom)
             .verticalScroll(rememberScrollState())
             .padding(16.dp)
     } else {
@@ -61,7 +74,7 @@ fun LoudnessView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+            colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
@@ -82,7 +95,7 @@ fun LoudnessView(
                             text = String.format(Locale.US, "%.1f LUFS", result.integratedLufs),
                             style = MonoReadoutStyle,
                             fontSize = 20.sp,
-                            color = QAudioColors.LabCyan
+                            color = dynTheme.accent
                         )
                     }
                     Column {
@@ -123,16 +136,15 @@ fun LoudnessView(
                         .clip(RoundedCornerShape(9.dp))
                         .background(QAudioColors.ViewportBlack)
                 ) {
-                    val norm = ((result.integratedLufs + 40f) / 40f).coerceIn(0f, 1f)
                     val barColor = when {
                         result.integratedLufs > -9f -> QAudioColors.StatusDanger
                         result.integratedLufs > -13f -> QAudioColors.StatusWarning
-                        else -> QAudioColors.LabCyan
+                        else -> dynTheme.accent
                     }
                     drawRect(
                         color = barColor,
                         topLeft = Offset.Zero,
-                        size = Size(size.width * norm, size.height)
+                        size = Size(size.width * animNorm, size.height)
                     )
                     // -14 LUFS streaming reference marker
                     val refX = size.width * ((-14f + 40f) / 40f)
@@ -156,7 +168,7 @@ fun LoudnessView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+            colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LoudnessRow("Max Short-Term (3s)", String.format(Locale.US, "%.1f LUFS", result.maxShortTermLufs))
@@ -177,32 +189,43 @@ fun LoudnessView(
                 Text(
                     text = "Per-channel Stats",
                     style = MaterialTheme.typography.labelMedium,
-                    color = QAudioColors.LabCyan
+                    color = dynTheme.accent
                 )
                 LoudnessRow(
                     label = if (result.channels >= 2) "Ch 1 (Left)" else "Channel 1",
-                    value = String.format(
-                        Locale.US,
-                        "P %.1f / R %.1f / DR%d",
+                    value = formatChannelStat(
                         result.ch1PeakDbfs,
                         result.ch1RmsDbfs,
-                        result.ch1DrScore
+                        result.ch1DrScore,
+                        result.ch1ClippedSamples
                     )
                 )
                 if (result.channels >= 2) {
                     LoudnessRow(
                         label = "Ch 2 (Right)",
-                        value = String.format(
-                            Locale.US,
-                            "P %.1f / R %.1f / DR%d",
+                        value = formatChannelStat(
                             result.ch2PeakDbfs,
                             result.ch2RmsDbfs,
-                            result.ch2DrScore
+                            result.ch2DrScore,
+                            result.ch2ClippedSamples
                         )
                     )
                 }
             }
         }
+    }
+}
+
+private fun formatChannelStat(peak: Float, rms: Float, dr: Int, clips: Int): String = buildString {
+    append(String.format(Locale.US, "P %.1f / R %.1f / DR%d", peak, rms, dr))
+    if (clips > 0) {
+        append(" / ")
+        if (clips >= 1000) {
+            append(String.format(Locale.US, "%.1fK", clips / 1000f))
+        } else {
+            append("$clips")
+        }
+        append("c")
     }
 }
 

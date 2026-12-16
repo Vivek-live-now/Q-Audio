@@ -45,6 +45,8 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     maxSamplePeakR_ = 0.0f;
     maxTruePeak_ = 0.0f;
     clippedSamples_ = 0;
+    clippedSamplesL_ = 0;
+    clippedSamplesR_ = 0;
 
     for (int i = 0; i < 4; ++i) {
         histL_[i] = 0.0f;
@@ -128,8 +130,14 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
         if (stereo && absR > maxSamplePeakR_) maxSamplePeakR_ = absR;
         if (absL > maxSamplePeak_) maxSamplePeak_ = absL;
         if (stereo && absR > maxSamplePeak_) maxSamplePeak_ = absR;
-        if (absL >= 0.9999f) clippedSamples_++;
-        if (stereo && absR >= 0.9999f) clippedSamples_++;
+        if (absL >= 0.9999f) {
+            clippedSamples_++;
+            clippedSamplesL_++;
+        }
+        if (stereo && absR >= 0.9999f) {
+            clippedSamples_++;
+            clippedSamplesR_++;
+        }
 
         updateTruePeak(l, histL_);
         if (stereo) {
@@ -251,6 +259,7 @@ LoudnessStats LoudnessAnalyzer::finish() const {
         out.ch1RmsDbfs = toDb(rmsL, -120.0);
         float crestL = std::max(0.0f, out.ch1PeakDbfs - out.ch1RmsDbfs);
         out.ch1DrScore = computeDrScore(drRmsListL_, drPeakListL_, (rmsL > 1e-9 && maxSamplePeakL_ > 1e-9) ? crestL : 0.0f);
+        out.ch1ClippedSamples = clippedSamplesL_;
 
         if (channels_ >= 2) {
             out.ch2PeakDbfs = toDb(maxSamplePeakR_, -120.0);
@@ -258,10 +267,12 @@ LoudnessStats LoudnessAnalyzer::finish() const {
             out.ch2RmsDbfs = toDb(rmsR, -120.0);
             float crestR = std::max(0.0f, out.ch2PeakDbfs - out.ch2RmsDbfs);
             out.ch2DrScore = computeDrScore(drRmsListR_, drPeakListR_, (rmsR > 1e-9 && maxSamplePeakR_ > 1e-9) ? crestR : 0.0f);
+            out.ch2ClippedSamples = clippedSamplesR_;
         } else {
             out.ch2PeakDbfs = out.ch1PeakDbfs;
             out.ch2RmsDbfs = out.ch1RmsDbfs;
             out.ch2DrScore = out.ch1DrScore;
+            out.ch2ClippedSamples = out.ch1ClippedSamples;
         }
     }
 

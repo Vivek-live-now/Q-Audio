@@ -266,7 +266,7 @@ int main() {
         assert(!nt.diffTimelineDb.empty());
     }
 
-    // 14. 96 kHz file with 22.5 kHz CD-Nyquist V-notch & 24-28 kHz rebound -> UPSAMPLED_CD
+    // 14. 96 kHz file with narrow (~300 Hz) 22.6 kHz V-notch & 24-28 kHz rebound -> UPSAMPLED_CD
     {
         qaudio::SpectrogramData aliased96k;
         aliased96k.maxFreqHz = 48000.0f;
@@ -275,22 +275,22 @@ int main() {
         aliased96k.meanSpectrumDb.resize(bins, -120.0f);
         for (size_t b = 0; b < bins; ++b) {
             float f = (static_cast<float>(b) / (bins - 1)) * aliased96k.maxFreqHz;
-            if (f < 21000.0f) {
-                aliased96k.meanSpectrumDb[b] = -60.0f - (f / 21000.0f) * 15.0f;
+            if (f < 22450.0f) {
+                aliased96k.meanSpectrumDb[b] = -60.0f - (f / 22450.0f) * 20.0f;
                 aliased96k.peakSpectrumDb[b] = aliased96k.meanSpectrumDb[b] + 15.0f;
-            } else if (f <= 23200.0f) {
+            } else if (f <= 22750.0f) {
                 aliased96k.meanSpectrumDb[b] = -108.0f;
-                aliased96k.peakSpectrumDb[b] = -75.0f;
+                aliased96k.peakSpectrumDb[b] = -76.0f;
             } else if (f <= 28500.0f) {
-                aliased96k.meanSpectrumDb[b] = -82.0f;
-                aliased96k.peakSpectrumDb[b] = -58.0f;
+                aliased96k.meanSpectrumDb[b] = -81.0f;
+                aliased96k.peakSpectrumDb[b] = -56.0f;
             } else {
                 aliased96k.meanSpectrumDb[b] = -120.0f;
                 aliased96k.peakSpectrumDb[b] = -95.0f;
             }
         }
         auto res = cutoffDetector.analyze(aliased96k, 96000, true);
-        std::cout << "[Test 14] Aliased 96k notchHz=" << res.detectedCutoffHz
+        std::cout << "[Test 14] Aliased 96k narrow notchHz=" << res.detectedCutoffHz
                   << " verdict=" << static_cast<int>(res.verdict) << "\n";
         assert(res.verdict == qaudio::ForensicVerdict::UPSAMPLED_CD);
         assert(res.detectedCutoffHz >= 21200.0f && res.detectedCutoffHz <= 23600.0f);

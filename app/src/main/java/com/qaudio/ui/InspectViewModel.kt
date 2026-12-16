@@ -15,6 +15,8 @@ import com.qaudio.nativebridge.NativeAudioEngine
 import com.qaudio.nativebridge.NativeNullTestResult
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.export.SpectrogramExporter
+import com.qaudio.ui.theme.AlbumPaletteExtractor
+import com.qaudio.ui.theme.DynamicLabTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -38,6 +40,7 @@ sealed interface InspectUiState {
         val trackTitle: String? = null,
         val trackArtist: String? = null,
         val trackAlbum: String? = null,
+        val dynamicTheme: DynamicLabTheme = DynamicLabTheme(),
         val queueIndex: Int = 0,
         val queueTotal: Int = 1
     ) : InspectUiState
@@ -62,7 +65,8 @@ data class LabSettings(
     val windowType: Int = 0, // 0 = Hann, 1 = Blackman-Harris
     val channelMode: Int = 0, // 0 = Mono (L+R), 1 = Ch 1 (Left), 2 = Ch 2 (Right)
     val dbFloor: Float = -120f,
-    val palette: SpectrogramPalette = SpectrogramPalette.STANDARD_BLUE
+    val palette: SpectrogramPalette = SpectrogramPalette.STANDARD_BLUE,
+    val adaptiveTheme: Boolean = true
 )
 
 private data class TrackTagInfo(
@@ -145,6 +149,7 @@ class InspectViewModel : ViewModel() {
                     _uiState.value = InspectUiState.Error(res.error)
                 } else {
                     val tags = extractTagInfo(appCtx, uri)
+                    val dynTheme = AlbumPaletteExtractor.extract(tags.albumArt)
                     _uiState.value = InspectUiState.Success(
                         fileName = fileName,
                         result = res,
@@ -152,6 +157,7 @@ class InspectViewModel : ViewModel() {
                         trackTitle = tags.title,
                         trackArtist = tags.artist,
                         trackAlbum = tags.album,
+                        dynamicTheme = dynTheme,
                         queueIndex = idx,
                         queueTotal = total
                     )

@@ -61,9 +61,11 @@ class NativeAnalysisResult(
     val ch1PeakDbfs: Float = -120f,
     val ch1RmsDbfs: Float = -120f,
     val ch1DrScore: Int = 0,
+    val ch1ClippedSamples: Int = 0,
     val ch2PeakDbfs: Float = -120f,
     val ch2RmsDbfs: Float = -120f,
-    val ch2DrScore: Int = 0
+    val ch2DrScore: Int = 0,
+    val ch2ClippedSamples: Int = 0
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)

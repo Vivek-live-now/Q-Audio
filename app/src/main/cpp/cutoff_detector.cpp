@@ -118,22 +118,22 @@ CutoffAnalysis CutoffDetector::analyze(
         const float preBandDb = bandMeanDb(meanCurve, nyquist, 18500.0f, 20500.0f);
         float minNotchDb = 0.0f;
         float notchFreqHz = 22050.0f;
-        for (float f = 21200.0f; f <= 23600.0f; f += 400.0f) {
-            float v = bandMeanDb(meanCurve, nyquist, f - 200.0f, f + 200.0f);
+        for (float f = 21200.0f; f <= 23600.0f; f += 100.0f) {
+            float v = bandMeanDb(meanCurve, nyquist, f - 50.0f, f + 50.0f);
             if (f == 21200.0f || v < minNotchDb) {
                 minNotchDb = v;
                 notchFreqHz = f;
             }
         }
         float reboundDb = -120.0f;
-        for (float f = 24000.0f; f <= std::min(nyquist * 0.90f, 29000.0f); f += 1000.0f) {
-            float v = bandMeanDb(meanCurve, nyquist, f, f + 1000.0f);
+        for (float f = 23800.0f; f <= std::min(nyquist * 0.90f, 29000.0f); f += 500.0f) {
+            float v = bandMeanDb(meanCurve, nyquist, f, f + 500.0f);
             if (v > reboundDb) reboundDb = v;
         }
         const float dropFromPre = preBandDb - minNotchDb;
         const float riseAboveNotch = reboundDb - minNotchDb;
 
-        if (minNotchDb <= -88.0f && dropFromPre >= 18.0f && riseAboveNotch >= 12.0f) {
+        if (minNotchDb <= -86.0f && dropFromPre >= 18.0f && riseAboveNotch >= 12.0f) {
             out.verdict = ForensicVerdict::UPSAMPLED_CD;
             out.confidence = 0.87f;
             out.detectedCutoffHz = notchFreqHz;

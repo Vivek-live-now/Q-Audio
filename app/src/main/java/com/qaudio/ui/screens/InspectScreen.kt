@@ -3,12 +3,22 @@ package com.qaudio.ui.screens
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,6 +52,7 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -53,10 +64,12 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,6 +103,8 @@ import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.components.SpectrumRtaView
 import com.qaudio.ui.components.StereoView
 import com.qaudio.ui.components.VerdictCard
+import com.qaudio.ui.theme.DynamicLabTheme
+import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
@@ -138,6 +153,19 @@ fun InspectScreen(viewModel: InspectViewModel) {
         }
     }
 
+    val targetTheme = if (settings.adaptiveTheme && uiState is InspectUiState.Success) {
+        (uiState as InspectUiState.Success).dynamicTheme
+    } else {
+        DynamicLabTheme()
+    }
+    val animAccent by animateColorAsState(targetTheme.accent, tween(650, easing = FastOutSlowInEasing), label = "accent")
+    val animTopBg by animateColorAsState(targetTheme.backdropTop, tween(650, easing = FastOutSlowInEasing), label = "topBg")
+    val animBotBg by animateColorAsState(targetTheme.backdropBottom, tween(650, easing = FastOutSlowInEasing), label = "botBg")
+    val animCard by animateColorAsState(targetTheme.cardSurface, tween(650, easing = FastOutSlowInEasing), label = "cardBg")
+    val animPill by animateColorAsState(targetTheme.pillBackground, tween(650, easing = FastOutSlowInEasing), label = "pillBg")
+    val animatedTheme = DynamicLabTheme(animAccent, animTopBg, animBotBg, animCard, animPill)
+
+    CompositionLocalProvider(LocalDynamicLabTheme provides animatedTheme) {
     if (isFullScreen && uiState is InspectUiState.Success) {
         val success = uiState as InspectUiState.Success
         Column(
@@ -149,7 +177,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(QAudioColors.SurfaceGraphite)
+                    .background(animatedTheme.backdropTop)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -181,7 +209,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             success.result.effectiveBits,
                             success.result.containerBits
                         ),
-                        color = QAudioColors.LabCyan,
+                        color = animatedTheme.accent,
                         style = MonoReadoutStyle,
                         fontSize = 11.sp
                     )
@@ -204,7 +232,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     }
                 }
                 IconButton(onClick = { showLabSheet = true }) {
-                    Icon(Icons.Default.Tune, contentDescription = "Lab Settings", tint = QAudioColors.LabCyan)
+                    Icon(Icons.Default.Tune, contentDescription = "Lab Settings", tint = animatedTheme.accent)
                 }
                 IconButton(onClick = { isFullScreen = false }) {
                     Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
@@ -249,8 +277,13 @@ fun InspectScreen(viewModel: InspectViewModel) {
             }
         }
     } else {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(animatedTheme.backdropTop, animatedTheme.backdropBottom)))
+        ) {
         Scaffold(
-            containerColor = QAudioColors.SurfaceGraphite,
+            containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             topBar = {
                 TopAppBar(
@@ -263,6 +296,9 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     },
                     actions = {
                         if (uiState is InspectUiState.Success) {
+                            if (isPlaying) {
+                                MiniPlayingBars(accent = animatedTheme.accent)
+                            }
                             IconButton(onClick = { viewModel.togglePlayPause(context) }) {
                                 Icon(
                                     imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -282,12 +318,12 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
                                 contentDescription = "Lab Settings",
-                                tint = QAudioColors.LabCyan
+                                tint = animatedTheme.accent
                             )
                         }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = QAudioColors.SurfaceGraphite
+                        containerColor = Color.Transparent
                     )
                 )
             },
@@ -296,7 +332,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     onClick = { picker.launch(arrayOf("audio/*", "*/*")) },
                     icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
                     text = { Text("Analyze File") },
-                    containerColor = QAudioColors.LabCyan,
+                    containerColor = animatedTheme.accent,
                     contentColor = QAudioColors.SurfaceGraphite
                 )
             }
@@ -307,10 +343,25 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     .padding(innerPadding)
                     .padding(horizontal = 16.dp)
             ) {
-                when (val state = uiState) {
+                AnimatedContent(
+                    targetState = uiState,
+                    transitionSpec = {
+                        (fadeIn(tween(260)) togetherWith fadeOut(tween(200)))
+                    },
+                    contentKey = { state ->
+                        when (state) {
+                            is InspectUiState.Success -> "success_${state.fileName}_${state.queueIndex}"
+                            is InspectUiState.Loading -> "loading_${state.fileName}"
+                            is InspectUiState.Error -> "error"
+                            InspectUiState.Idle -> "idle"
+                        }
+                    },
+                    label = "screenState"
+                ) { state ->
+                when (state) {
                     InspectUiState.Idle -> {
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Column(
-                            modifier = Modifier.align(Alignment.Center),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
@@ -325,22 +376,23 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 color = QAudioColors.TextSecondary
                             )
                         }
+                        }
                     }
 
                     is InspectUiState.Loading -> {
-                        ScannerLoadingIndicator(
-                            fileName = state.fileName,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            ScannerLoadingIndicator(fileName = state.fileName)
+                        }
                     }
 
                     is InspectUiState.Error -> {
-                        Text(
-                            text = state.message,
-                            color = QAudioColors.StatusDanger,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.align(Alignment.Center)
-                        )
+                        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(
+                                text = state.message,
+                                color = QAudioColors.StatusDanger,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                     }
 
                     is InspectUiState.Success -> {
@@ -348,7 +400,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(rememberScrollState())
-                                .padding(bottom = 88.dp),
+                                .padding(bottom = 96.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             VerdictCard(
@@ -359,6 +411,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 trackArtist = state.trackArtist,
                                 queueIndex = state.queueIndex,
                                 queueTotal = state.queueTotal,
+                                isPlaying = isPlaying,
                                 onPreviousTrack = { viewModel.previousTrack(context) },
                                 onNextTrack = { viewModel.nextTrack(context) },
                                 onCompareNullTest = {
@@ -373,6 +426,12 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         selected = selectedTab == index,
                                         onClick = { selectedTab = index },
                                         shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
+                                        colors = SegmentedButtonDefaults.colors(
+                                            activeContainerColor = animatedTheme.pillBackground,
+                                            activeContentColor = animatedTheme.accent,
+                                            inactiveContainerColor = animatedTheme.cardSurface.copy(alpha = 0.7f),
+                                            inactiveContentColor = QAudioColors.TextSecondary
+                                        ),
                                         icon = {}
                                     ) {
                                         Text(
@@ -385,7 +444,21 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 }
                             }
 
-                            when (selectedTab) {
+                            AnimatedContent(
+                                targetState = selectedTab,
+                                transitionSpec = {
+                                    val forward = targetState > initialState
+                                    val slideIn = slideInHorizontally(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                    ) { fullW -> if (forward) fullW / 4 else -fullW / 4 } + fadeIn(tween(220))
+                                    val slideOut = slideOutHorizontally(
+                                        animationSpec = tween(180)
+                                    ) { fullW -> if (forward) -fullW / 5 else fullW / 5 } + fadeOut(tween(160))
+                                    slideIn togetherWith slideOut
+                                },
+                                label = "tabSwitch"
+                            ) { tab ->
+                            when (tab) {
                                 0 -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -406,6 +479,10 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                                             it.copy(channelMode = mode)
                                                         }
                                                     },
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = animatedTheme.accent.copy(alpha = 0.22f),
+                                                        selectedLabelColor = animatedTheme.accent
+                                                    ),
                                                     label = { Text(label, fontSize = 11.sp) }
                                                 )
                                             }
@@ -417,7 +494,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                             Icon(
                                                 imageVector = Icons.Default.Download,
                                                 contentDescription = "Export Spectrogram PNG",
-                                                tint = QAudioColors.LabCyan
+                                                tint = animatedTheme.accent
                                             )
                                         }
                                     }
@@ -436,15 +513,18 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 )
                                 2 -> LoudnessView(result = state.result)
                                 3 -> StereoView(result = state.result)
-                                4 -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     BitDepthView(result = state.result)
                                     MetadataPanel(result = state.result)
                                 }
                             }
+                            }
                         }
                     }
                 }
+                }
             }
+        }
         }
     }
 
@@ -460,6 +540,31 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Lab DSP Settings", style = MaterialTheme.typography.titleMedium)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Album Art Dynamic Theme",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = QAudioColors.TextPrimary
+                        )
+                        Text(
+                            text = "Extract UI accent & backdrop tint from cover art",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = QAudioColors.TextSecondary
+                        )
+                    }
+                    Switch(
+                        checked = settings.adaptiveTheme,
+                        onCheckedChange = { enabled ->
+                            viewModel.updateSettings(context) { it.copy(adaptiveTheme = enabled) }
+                        }
+                    )
+                }
 
                 Text("Channel", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -568,6 +673,42 @@ fun InspectScreen(viewModel: InspectViewModel) {
         onPickAnotherFile = { nullTestPicker.launch(arrayOf("audio/*", "*/*")) },
         onDismiss = { viewModel.clearNullTest() }
     )
+    }
+}
+
+@Composable
+private fun MiniPlayingBars(accent: Color) {
+    val inf = rememberInfiniteTransition(label = "miniBars")
+    val b1 by inf.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(tween(420, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "b1"
+    )
+    val b2 by inf.animateFloat(
+        initialValue = 0.9f,
+        targetValue = 0.2f,
+        animationSpec = infiniteRepeatable(tween(340, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "b2"
+    )
+    val b3 by inf.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(tween(490, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "b3"
+    )
+    Canvas(modifier = Modifier.size(width = 16.dp, height = 16.dp)) {
+        val w = size.width / 4.5f
+        val bars = floatArrayOf(b1, b2, b3)
+        bars.forEachIndexed { idx, amp ->
+            val h = size.height * amp
+            drawRect(
+                color = accent,
+                topLeft = Offset(idx * (w * 1.6f), size.height - h),
+                size = Size(w, h)
+            )
+        }
+    }
 }
 
 @Composable

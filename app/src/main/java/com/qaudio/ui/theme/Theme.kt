@@ -4,6 +4,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -51,6 +52,8 @@ val MonoReadoutStyle = TextStyle(
     fontWeight = FontWeight.SemiBold,
     fontSize = 15.sp
 )
+
+val LocalDynamicLabTheme = staticCompositionLocalOf { DynamicLabTheme() }
 
 @Composable
 fun QAudioTheme(content: @Composable () -> Unit) {

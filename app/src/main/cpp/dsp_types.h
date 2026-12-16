@@ -75,9 +75,11 @@ struct LoudnessStats {
     float ch1PeakDbfs = -120.0f;
     float ch1RmsDbfs = -120.0f;
     int32_t ch1DrScore = 0;
+    int32_t ch1ClippedSamples = 0;
     float ch2PeakDbfs = -120.0f;
     float ch2RmsDbfs = -120.0f;
     int32_t ch2DrScore = 0;
+    int32_t ch2ClippedSamples = 0;
 };
 
 struct StereoStats {

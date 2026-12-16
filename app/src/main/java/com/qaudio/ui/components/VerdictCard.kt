@@ -1,7 +1,14 @@
 package com.qaudio.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,9 +32,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -36,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
+import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
@@ -49,21 +59,39 @@ fun VerdictCard(
     trackArtist: String? = null,
     queueIndex: Int = 0,
     queueTotal: Int = 1,
+    isPlaying: Boolean = false,
     onPreviousTrack: (() -> Unit)? = null,
     onNextTrack: (() -> Unit)? = null,
     onCompareNullTest: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
+    val dynTheme = LocalDynamicLabTheme.current
     val statusColor = when (result.verdict) {
         ForensicVerdict.TRUE_HIRES, ForensicVerdict.CD_QUALITY -> QAudioColors.LabTeal
         ForensicVerdict.UPSAMPLED_CD, ForensicVerdict.INCONCLUSIVE -> QAudioColors.StatusWarning
         ForensicVerdict.LOSSY_TRANSCODE, ForensicVerdict.FAKE_24BIT -> QAudioColors.StatusDanger
     }
 
+    val pulseScale = if (isPlaying) {
+        val inf = rememberInfiniteTransition(label = "artPulse")
+        val v by inf.animateFloat(
+            initialValue = 1.0f,
+            targetValue = 1.04f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "scale"
+        )
+        v
+    } else {
+        1.0f
+    }
+
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
     ) {
         Column(modifier = Modifier.padding(18.dp)) {
             Row(
@@ -110,7 +138,7 @@ fun VerdictCard(
                             text = "${queueIndex + 1}/$queueTotal",
                             style = MonoReadoutStyle,
                             fontSize = 12.sp,
-                            color = QAudioColors.LabCyan
+                            color = dynTheme.accent
                         )
                         IconButton(
                             onClick = { onNextTrack?.invoke() },
@@ -148,8 +176,16 @@ fun VerdictCard(
                         contentDescription = "Album Art",
                         contentScale = ContentScale.Crop,
                         modifier = Modifier
-                            .size(52.dp)
-                            .clip(RoundedCornerShape(10.dp))
+                            .size(54.dp)
+                            .scale(pulseScale)
+                            .clip(RoundedCornerShape(12.dp))
+                            .then(
+                                if (isPlaying) {
+                                    Modifier.border(1.5.dp, dynTheme.accent.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+                                } else {
+                                    Modifier
+                                }
+                            )
                     )
                     Spacer(modifier = Modifier.width(12.dp))
                 }
@@ -166,7 +202,7 @@ fun VerdictCard(
                         Text(
                             text = trackArtist,
                             style = MaterialTheme.typography.bodySmall,
-                            color = QAudioColors.LabCyan,
+                            color = dynTheme.accent,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -209,7 +245,7 @@ fun VerdictCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(QAudioColors.LabCyan.copy(alpha = 0.12f))
+                        .background(dynTheme.accent.copy(alpha = 0.14f))
                         .clickable { onCompareNullTest() }
                         .padding(horizontal = 12.dp, vertical = 9.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -218,14 +254,14 @@ fun VerdictCard(
                     Icon(
                         imageVector = Icons.Default.CompareArrows,
                         contentDescription = null,
-                        tint = QAudioColors.LabCyan,
+                        tint = dynTheme.accent,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
                         text = "Compare with another file (Null Test)",
                         style = MaterialTheme.typography.labelLarge,
-                        color = QAudioColors.LabCyan
+                        color = dynTheme.accent
                     )
                 }
             }

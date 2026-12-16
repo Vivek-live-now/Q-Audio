@@ -1,5 +1,8 @@
 package com.qaudio.ui.components
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +21,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.NativeAnalysisResult
+import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
@@ -41,12 +47,19 @@ fun BitDepthView(
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val dynTheme = LocalDynamicLabTheme.current
+    val bitReveal = remember(result) { Animatable(0f) }
+    LaunchedEffect(result) {
+        bitReveal.snapTo(0f)
+        bitReveal.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
+    }
+
     val cardMod = if (isFullScreen) modifier.fillMaxSize() else modifier.fillMaxWidth()
 
     Card(
         modifier = cardMod,
         shape = RoundedCornerShape(if (isFullScreen) 0.dp else 16.dp),
-        colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
             val chartMod = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth().height(260.dp)
@@ -66,9 +79,9 @@ fun BitDepthView(
             ) {
                 val barW = size.width / bits
                 for (b in 0 until bits) {
-                    val act = result.bitActivity.getOrElse(b) { 0f }.coerceIn(0f, 1f)
+                    val act = result.bitActivity.getOrElse(b) { 0f }.coerceIn(0f, 1f) * bitReveal.value
                     val h = (size.height * act).coerceAtLeast(3f)
-                    val color = if (act > 0.01f) QAudioColors.LabCyan else QAudioColors.StatusDanger.copy(alpha = 0.4f)
+                    val color = if (act > 0.01f) dynTheme.accent else QAudioColors.StatusDanger.copy(alpha = 0.4f)
                     drawRect(
                         color = color,
                         topLeft = Offset(b * barW + 2f, size.height - h),
@@ -101,6 +114,7 @@ fun SpectrumRtaView(
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val dynTheme = LocalDynamicLabTheme.current
     val containerMod = if (isFullScreen) {
         modifier.fillMaxSize()
     } else {
@@ -180,7 +194,7 @@ fun SpectrumRtaView(
                     }
                 }
 
-                drawPath(peakPath, color = QAudioColors.LabCyan, style = Stroke(width = 2.5f))
+                drawPath(peakPath, color = dynTheme.accent, style = Stroke(width = 2.5f))
                 drawPath(meanPath, color = QAudioColors.LabTeal.copy(alpha = 0.7f), style = Stroke(width = 2f))
             }
         }
@@ -211,10 +225,11 @@ fun MetadataPanel(
     result: NativeAnalysisResult,
     modifier: Modifier = Modifier
 ) {
+    val dynTheme = LocalDynamicLabTheme.current
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             MetaRow("Codec / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}")

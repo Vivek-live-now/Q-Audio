@@ -32,7 +32,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIFFI)V"
+        "Ljava/lang/String;JJFFIIFFII)V"
     );
 
     auto makeStr = [&](const std::string& s) {
@@ -61,8 +61,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             makeStr(""),
             static_cast<jlong>(0),
             static_cast<jlong>(0),
-            -120.0f, -120.0f, 0,
-            -120.0f, -120.0f, 0
+            -120.0f, -120.0f, 0, 0,
+            -120.0f, -120.0f, 0, 0
         );
     }
 
@@ -145,9 +145,11 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         l.ch1PeakDbfs,
         l.ch1RmsDbfs,
         l.ch1DrScore,
+        l.ch1ClippedSamples,
         l.ch2PeakDbfs,
         l.ch2RmsDbfs,
-        l.ch2DrScore
+        l.ch2DrScore,
+        l.ch2ClippedSamples
     );
 }
 

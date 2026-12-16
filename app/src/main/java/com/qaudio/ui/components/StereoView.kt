@@ -1,5 +1,8 @@
 package com.qaudio.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -28,6 +31,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.qaudio.nativebridge.NativeAnalysisResult
+import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
@@ -38,16 +42,22 @@ fun StereoView(
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
+    val dynTheme = LocalDynamicLabTheme.current
     val statusColor = when {
         result.isFakeStereo || result.isPhaseInverted -> QAudioColors.StatusDanger
         result.stereoCorrelation < 0.25f -> QAudioColors.StatusWarning
         else -> QAudioColors.LabTeal
     }
+    val animCorrNorm by animateFloatAsState(
+        targetValue = ((result.stereoCorrelation + 1f) * 0.5f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        label = "corrNorm"
+    )
 
     val rootMod = if (isFullScreen) {
         modifier
             .fillMaxSize()
-            .background(QAudioColors.SurfaceGraphite)
+            .background(dynTheme.backdropBottom)
             .padding(16.dp)
     } else {
         modifier.fillMaxWidth()
@@ -57,7 +67,7 @@ fun StereoView(
         Card(
             modifier = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+            colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(
                 modifier = Modifier
@@ -138,7 +148,7 @@ fun StereoView(
                         drawPoints(
                             points = offsets,
                             pointMode = PointMode.Points,
-                            color = QAudioColors.LabCyan.copy(alpha = 0.72f),
+                            color = dynTheme.accent.copy(alpha = 0.78f),
                             strokeWidth = 3f
                         )
                     }
@@ -156,8 +166,7 @@ fun StereoView(
                 ) {
                     val center = size.width * 0.5f
                     drawLine(Color.White.copy(alpha = 0.4f), Offset(center, 0f), Offset(center, size.height), strokeWidth = 2f)
-                    val norm = ((result.stereoCorrelation + 1f) * 0.5f).coerceIn(0f, 1f)
-                    val markerX = size.width * norm
+                    val markerX = size.width * animCorrNorm
                     drawCircle(
                         color = statusColor,
                         radius = size.height * 0.45f,
@@ -180,7 +189,7 @@ fun StereoView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
-            colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+            colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StereoMetaRow("Min Block Correlation", String.format(Locale.US, "%+.3f", result.minStereoCorrelation))

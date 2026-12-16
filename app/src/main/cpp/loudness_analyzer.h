@@ -65,6 +65,8 @@ private:
     float maxSamplePeakR_ = 0.0f;
     float maxTruePeak_ = 0.0f;
     int32_t clippedSamples_ = 0;
+    int32_t clippedSamplesL_ = 0;
+    int32_t clippedSamplesR_ = 0;
 
     // 4-sample history per channel for 4x cubic True Peak oversampling
     float histL_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
