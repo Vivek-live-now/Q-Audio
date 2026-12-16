@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.qaudio.ui.components.LivePlaybackStrip
@@ -273,6 +274,15 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         tint = Color.White
                     )
                 }
+                if (isPlaying || playbackProgress > 0.001f) {
+                    IconButton(onClick = { viewModel.stopAudioPlayback() }) {
+                        Icon(
+                            imageVector = Icons.Default.Stop,
+                            contentDescription = "Stop",
+                            tint = Color.White
+                        )
+                    }
+                }
                 if (success.queueTotal > 1) {
                     IconButton(onClick = { viewModel.nextTrack(context) }) {
                         Icon(Icons.Default.SkipNext, contentDescription = "Next", tint = Color.White)
@@ -293,6 +303,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 dbFloor = settings.dbFloor,
                 compact = true,
                 onTogglePlayPause = { viewModel.togglePlayPause(context) },
+                onStop = { viewModel.stopAudioPlayback() },
                 onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
             )
 
@@ -400,6 +411,15 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     contentDescription = if (isPlaying) "Pause" else "Play",
                                     tint = QAudioColors.TextPrimary
                                 )
+                            }
+                            if (isPlaying || playbackProgress > 0.001f) {
+                                IconButton(onClick = { viewModel.stopAudioPlayback() }) {
+                                    Icon(
+                                        imageVector = Icons.Default.Stop,
+                                        contentDescription = "Stop",
+                                        tint = QAudioColors.TextPrimary
+                                    )
+                                }
                             }
                             IconButton(onClick = { isFullScreen = true }) {
                                 Icon(
@@ -535,6 +555,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 dbFloor = settings.dbFloor,
                                 compact = false,
                                 onTogglePlayPause = { viewModel.togglePlayPause(context) },
+                                onStop = { viewModel.stopAudioPlayback() },
                                 onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                             )
 
@@ -821,6 +842,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
         diffProgress = diffProgress,
         diffBoostDb = diffBoostDb,
         onToggleDiffPlay = { viewModel.toggleDiffPlayPause() },
+        onStopDiff = { viewModel.stopDiffPlayback() },
         onSeekDiffFraction = { viewModel.seekDiffFraction(it) },
         onSetDiffBoostDb = { viewModel.setDiffBoostDb(it) },
         onSwitchChannelMode = { mode -> viewModel.switchNullChannelMode(context, mode) },

@@ -1,6 +1,7 @@
 package com.qaudio.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -58,13 +59,21 @@ fun LoudnessView(
     val tpColor = if (result.truePeakDbtp > 0.0f) QAudioColors.StatusDanger else QAudioColors.LabTeal
 
     val hasLive = (isPlaying || playbackProgress > 0.001f) && result.momentaryLufsTimeline.isNotEmpty()
-    val liveIdx = if (hasLive) {
-        (playbackProgress.coerceIn(0f, 1f) * (result.momentaryLufsTimeline.size - 1)).roundToInt()
-            .coerceIn(0, result.momentaryLufsTimeline.lastIndex)
-    } else 0
-    val liveMomentaryLufs = if (hasLive) result.momentaryLufsTimeline[liveIdx] else result.integratedLufs
+    val liveMomPosF = if (hasLive) {
+        playbackProgress.coerceIn(0f, 1f) * (result.momentaryLufsTimeline.size - 1).coerceAtLeast(1)
+    } else 0f
+    val liveIdx0 = liveMomPosF.toInt().coerceIn(0, (result.momentaryLufsTimeline.size - 1).coerceAtLeast(0))
+    val liveIdx1 = (liveIdx0 + 1).coerceAtMost((result.momentaryLufsTimeline.size - 1).coerceAtLeast(0))
+    val liveFrac = liveMomPosF - liveIdx0
+    val liveMomentaryLufs = if (hasLive) {
+        val m0 = result.momentaryLufsTimeline[liveIdx0]
+        val m1 = result.momentaryLufsTimeline[liveIdx1]
+        m0 + (m1 - m0) * liveFrac
+    } else result.integratedLufs
     val liveBlockPeak = if (hasLive && result.blockPeakDbfsTimeline.isNotEmpty()) {
-        result.blockPeakDbfsTimeline.getOrElse(liveIdx) { result.samplePeakDbfs }
+        val p0 = result.blockPeakDbfsTimeline.getOrElse(liveIdx0) { result.samplePeakDbfs }
+        val p1 = result.blockPeakDbfsTimeline.getOrElse(liveIdx1) { p0 }
+        p0 + (p1 - p0) * liveFrac
     } else result.samplePeakDbfs
 
     val targetNorm = ((result.integratedLufs + 40f) / 40f).coerceIn(0f, 1f)
@@ -76,7 +85,7 @@ fun LoudnessView(
     val liveNorm = ((liveMomentaryLufs + 40f) / 40f).coerceIn(0f, 1f)
     val animLiveNorm by animateFloatAsState(
         targetValue = liveNorm,
-        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 48, easing = LinearEasing),
         label = "liveLufsNorm"
     )
 

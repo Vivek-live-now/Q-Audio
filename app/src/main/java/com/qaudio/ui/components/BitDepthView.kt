@@ -70,9 +70,11 @@ fun BitDepthView(
 
     val sliceCount = result.liveBitActivitySlices.size / 32
     val isLive = (isPlaying || playbackProgress > 0.001f) && sliceCount > 0
-    val activeSlice = if (isLive) {
-        (playbackProgress.coerceIn(0f, 1f) * (sliceCount - 1)).roundToInt().coerceIn(0, sliceCount - 1)
-    } else 0
+    val slicePosF = if (isLive) playbackProgress.coerceIn(0f, 1f) * (sliceCount - 1).coerceAtLeast(1) else 0f
+    val slice0 = slicePosF.toInt().coerceIn(0, (sliceCount - 1).coerceAtLeast(0))
+    val slice1 = (slice0 + 1).coerceAtMost((sliceCount - 1).coerceAtLeast(0))
+    val sliceT = slicePosF - slice0
+    val smoothedBits = remember(result) { FloatArray(32) }
 
     val cardMod = if (isFullScreen) modifier.fillMaxSize() else modifier.fillMaxWidth()
 
@@ -121,7 +123,13 @@ fun BitDepthView(
                 for (b in 0 until bits) {
                     val baseAct = result.bitActivity.getOrElse(b) { 0f }.coerceIn(0f, 1f) * bitReveal.value
                     val liveAct = if (isLive) {
-                        result.liveBitActivitySlices.getOrElse(activeSlice * 32 + b) { baseAct }.coerceIn(0f, 1f)
+                        val a0 = result.liveBitActivitySlices.getOrElse(slice0 * 32 + b) { baseAct }.coerceIn(0f, 1f)
+                        val a1 = result.liveBitActivitySlices.getOrElse(slice1 * 32 + b) { a0 }.coerceIn(0f, 1f)
+                        val target = a0 + (a1 - a0) * sliceT
+                        val prev = smoothedBits[b]
+                        val next = if (target >= prev) prev + (target - prev) * 0.65f else prev + (target - prev) * 0.28f
+                        smoothedBits[b] = next
+                        next
                     } else baseAct
                     if (isLive) {
                         val ghostH = (size.height * baseAct).coerceAtLeast(2f)
@@ -181,10 +189,12 @@ fun SpectrumRtaView(
     val hasLiveRta = (isPlaying || playbackProgress > 0.001f) &&
         result.timeColumns > 0 && result.freqBins > 0 &&
         result.spectrogramDb.size >= result.timeColumns * result.freqBins
-    val liveCol = if (hasLiveRta) {
-        (playbackProgress.coerceIn(0f, 1f) * (result.timeColumns - 1)).roundToInt()
-            .coerceIn(0, result.timeColumns - 1)
-    } else 0
+    val livePosF = if (hasLiveRta) {
+        playbackProgress.coerceIn(0f, 1f) * (result.timeColumns - 1).coerceAtLeast(1)
+    } else 0f
+    val liveCol0 = livePosF.toInt().coerceIn(0, (result.timeColumns - 1).coerceAtLeast(0))
+    val liveCol1 = (liveCol0 + 1).coerceAtMost((result.timeColumns - 1).coerceAtLeast(0))
+    val liveLerpT = livePosF - liveCol0
 
     Column(
         modifier = containerMod
@@ -248,11 +258,13 @@ fun SpectrumRtaView(
                 )
             } else if (hasLiveRta) {
                 val bins = result.freqBins
-                val base = liveCol * bins
+                val base0 = liveCol0 * bins
+                val base1 = liveCol1 * bins
                 var bestBin = 0
                 var bestDb = dbFloor
                 for (b in 0 until bins) {
-                    val v = result.spectrogramDb[base + b]
+                    val v = result.spectrogramDb[base0 + b] +
+                        (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
                     if (v > bestDb) {
                         bestDb = v
                         bestBin = b
@@ -362,13 +374,15 @@ fun SpectrumRtaView(
 
                 if (hasLiveRta) {
                     val bins = result.freqBins
-                    val base = liveCol * bins
+                    val base0 = liveCol0 * bins
+                    val base1 = liveCol1 * bins
                     val livePath = Path()
                     val bStep = (bins / 360).coerceAtLeast(1)
                     var lFirst = true
                     for (b in 0 until bins step bStep) {
                         val x = (b.toFloat() / (bins - 1).coerceAtLeast(1)) * size.width
-                        val db = result.spectrogramDb[base + b]
+                        val db = result.spectrogramDb[base0 + b] +
+                            (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
                         val lNorm = ((db - dbFloor) / range).coerceIn(0f, 1f)
                         val ly = size.height * (1f - lNorm)
                         if (lFirst) {

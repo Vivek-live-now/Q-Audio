@@ -311,6 +311,24 @@ class InspectViewModel : ViewModel() {
         }
     }
 
+    fun stopAudioPlayback() {
+        seekFallbackJob?.cancel()
+        seekFallbackJob = null
+        isSeeking = false
+        resumeAfterSeek = false
+        progressJob?.cancel()
+        progressJob = null
+        val player = mediaPlayer
+        if (player != null) {
+            runCatching {
+                if (player.isPlaying) player.pause()
+                seekPlayerToMs(player, 0)
+            }
+        }
+        _isPlaying.value = false
+        _playbackProgress.value = 0f
+    }
+
     fun seekToFraction(context: Context, fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
         _playbackProgress.value = clamped
@@ -340,7 +358,7 @@ class InspectViewModel : ViewModel() {
                 if (!isSeeking && player != null && player.isPlaying && player.duration > 0) {
                     _playbackProgress.value = (player.currentPosition.toFloat() / player.duration).coerceIn(0f, 1f)
                 }
-                delay(50L)
+                delay(16L)
             }
         }
     }
@@ -417,6 +435,10 @@ class InspectViewModel : ViewModel() {
 
     fun toggleDiffPlayPause() {
         diffPlayer.togglePlayPause()
+    }
+
+    fun stopDiffPlayback() {
+        diffPlayer.stop()
     }
 
     fun seekDiffFraction(fraction: Float) {

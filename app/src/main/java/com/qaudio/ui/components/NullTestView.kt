@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -87,6 +88,7 @@ fun NullTestDialog(
     diffProgress: Float = 0f,
     diffBoostDb: Float = 20f,
     onToggleDiffPlay: () -> Unit = {},
+    onStopDiff: () -> Unit = {},
     onSeekDiffFraction: (Float) -> Unit = {},
     onSetDiffBoostDb: (Float) -> Unit = {},
     onSwitchChannelMode: (Int) -> Unit = {},
@@ -447,6 +449,15 @@ fun NullTestDialog(
                                                     contentDescription = "Audition Difference Audio",
                                                     tint = QAudioColors.LabCyan
                                                 )
+                                            }
+                                            if (diffIsPlaying || diffProgress > 0.001f) {
+                                                IconButton(onClick = onStopDiff) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.Stop,
+                                                        contentDescription = "Stop Difference Audio",
+                                                        tint = QAudioColors.TextSecondary
+                                                    )
+                                                }
                                             }
                                             Column {
                                                 Text(

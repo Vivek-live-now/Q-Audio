@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -70,8 +71,12 @@ private fun computeLiveFrameStats(
     val data = result.spectrogramDb
     if (cols <= 0 || bins <= 0 || data.size < cols * bins) return null
 
-    val col = (progress.coerceIn(0f, 1f) * (cols - 1)).roundToInt().coerceIn(0, cols - 1)
-    val base = col * bins
+    val posF = progress.coerceIn(0f, 1f) * (cols - 1).coerceAtLeast(1)
+    val col0 = posF.toInt().coerceIn(0, cols - 1)
+    val col1 = (col0 + 1).coerceAtMost(cols - 1)
+    val lerpT = posF - col0
+    val base0 = col0 * bins
+    val base1 = col1 * bins
     val range = (0f - dbFloor).coerceAtLeast(10f)
     val activeThreshold = (dbFloor + 20f).coerceAtMost(-62f)
 
@@ -84,7 +89,7 @@ private fun computeLiveFrameStats(
     val ultraMask = BooleanArray(bandCount)
 
     for (b in 0 until bins) {
-        val db = data[base + b]
+        val db = data[base0 + b] + (data[base1 + b] - data[base0 + b]) * lerpT
         val fHz = (b.toFloat() / (bins - 1).coerceAtLeast(1)) * result.maxFreqHz
         if (db > peakDb) {
             peakDb = db
@@ -123,12 +128,14 @@ fun LivePlaybackStrip(
     dbFloor: Float,
     compact: Boolean = false,
     onTogglePlayPause: () -> Unit,
+    onStop: () -> Unit = {},
     onSeekFraction: (Float) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val visible = isPlaying || playbackProgress > 0.001f
     val dynTheme = LocalDynamicLabTheme.current
     var dragFraction by remember(result) { mutableStateOf<Float?>(null) }
+    val smoothedBands = remember(result) { FloatArray(20) }
 
     AnimatedVisibility(
         visible = visible,
@@ -140,11 +147,20 @@ fun LivePlaybackStrip(
         val totalSec = result.durationSeconds.coerceAtLeast(0.0)
         val curSec = (totalSec * activeProgress).roundToInt()
         val remSec = (totalSec - curSec).roundToInt().coerceAtLeast(0)
-        val colBucket = if (result.timeColumns > 1) {
-            (activeProgress * (result.timeColumns - 1)).roundToInt()
-        } else 0
-        val stats = remember(result, colBucket, dbFloor) {
-            computeLiveFrameStats(result, activeProgress, dbFloor)
+        val stats = remember(result, activeProgress, dbFloor) {
+            computeLiveFrameStats(result, activeProgress, dbFloor)?.also { raw ->
+                for (i in raw.bandsNorm.indices) {
+                    val prev = smoothedBands[i]
+                    val target = raw.bandsNorm[i]
+                    val next = if (target >= prev) {
+                        prev + (target - prev) * 0.72f
+                    } else {
+                        prev + (target - prev) * 0.26f
+                    }
+                    smoothedBands[i] = next
+                    raw.bandsNorm[i] = next
+                }
+            }
         }
 
         val timeText = String.format(
@@ -226,6 +242,17 @@ fun LivePlaybackStrip(
                                 imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                                 contentDescription = if (isPlaying) "Pause" else "Play",
                                 tint = dynTheme.accent
+                            )
+                        }
+                        IconButton(
+                            onClick = onStop,
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = "Stop Playback",
+                                tint = QAudioColors.TextSecondary,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                         Slider(

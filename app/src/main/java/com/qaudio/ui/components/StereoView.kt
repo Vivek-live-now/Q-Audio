@@ -1,6 +1,7 @@
 package com.qaudio.ui.components
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -105,7 +106,7 @@ fun StereoView(
     }
     val animCorrNorm by animateFloatAsState(
         targetValue = ((liveCorr + 1f) * 0.5f).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = if (isLive) 90 else 600, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = if (isLive) 48 else 600, easing = if (isLive) LinearEasing else FastOutSlowInEasing),
         label = "corrNorm"
     )
 
