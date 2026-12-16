@@ -2,6 +2,24 @@
 
 **Q-Audio** is an open-source Material 3 Android audio forensics and analyzer app built to inspect lossless masters, expose **fake hi-res** files (lossy transcodes, upsampled 44.1 kHz CD sources, and zero-padded 24-bit containers), monitor **live 60 fps playback telemetry**, and run sample-accurate **A − B Null Tests** with a fluid, album-art-adaptive lab UI.
 
+## Screenshots
+
+| True Hi-Res (96 kHz / 24-bit) | Upsampled CD (22.1 kHz V-Notch) | Fullscreen + Live Strip & 2-Axis Zoom |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/verdict-true-hires.jpg" width="240" alt="True Hi-Res Spectrogram"/> | <img src="docs/screenshots/verdict-upsampled-cd.jpg" width="240" alt="Upsampled CD Detection"/> | <img src="docs/screenshots/fullscreen-live-zoom.jpg" width="240" alt="Fullscreen Live Telemetry and 2-Axis Zoom"/> |
+
+| Forensic Confidence Breakdown | Live RTA Spectrum | EBU R128 LUFS & TT DR Meter |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/confidence-breakdown.jpg" width="240" alt="Forensic Confidence Breakdown"/> | <img src="docs/screenshots/rta-spectrum.jpg" width="240" alt="Peak vs Mean RTA Spectrum"/> | <img src="docs/screenshots/lufs-dynamics.jpg" width="240" alt="EBU R128 Loudness and Dynamics"/> |
+
+| Vectorscope & Phase Correlation | PCM Bit-Activity & Metadata | Null Test (`A − B`) Scorecard & Diff |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/vectorscope-phase.jpg" width="240" alt="Vectorscope and Phase Correlation"/> | <img src="docs/screenshots/pcm-bits-activity.jpg" width="240" alt="PCM Bit-Activity Chart"/> | <img src="docs/screenshots/null-test-scorecard.jpg" width="240" alt="Null Test Quality Scorecard"/> |
+
+| Folder Audit — Flagged Tracks | Folder Audit — True Hi-Res | Interactive Forensic Glossary |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/folder-audit-flagged.jpg" width="240" alt="Folder Audit Flagged Tracks"/> | <img src="docs/screenshots/folder-audit-hires.jpg" width="240" alt="Folder Audit Hi-Res Tracks"/> | <img src="docs/screenshots/forensic-glossary.jpg" width="240" alt="Interactive Forensic Glossary"/> |
+
 ## Features
 - **Automated Cutoff & Upsample Forensics:** Dual-band energy drop (`1–10 kHz` peak + `8–12 kHz` air anchor) and `21.2–23.6 kHz` CD-Nyquist V-notch + ultrasonic rebound analysis (`cutoff_detector.cpp`) to flag genuine hi-res, CD quality, upsampled CD masters, fake 24-bit containers, and lossy transcodes.
 - **Forensic Confidence Breakdown:** Tapping the confidence pill (`XX% conf ⓘ`) opens an itemized modal showing the exact measured DSP inputs, thresholds, V-notch readings, PCM bit-activity check, and active heuristic rule weight—paired with an explicit notice that heuristic rule certainty is not a calibrated probability of authenticity.
