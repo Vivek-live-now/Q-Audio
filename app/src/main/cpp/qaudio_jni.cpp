@@ -32,11 +32,50 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIIFFII)V"
+        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;)V"
     );
 
+    jclass stringCls = env->FindClass("java/lang/String");
+
+    auto sanitizeUtf8 = [](const std::string& input) -> std::string {
+        std::string out;
+        out.reserve(input.size());
+        size_t i = 0;
+        const size_t n = input.size();
+        while (i < n) {
+            unsigned char c = static_cast<unsigned char>(input[i]);
+            if (c < 0x80) {
+                if (c != '\0') out.push_back(static_cast<char>(c));
+                ++i;
+            } else if ((c & 0xE0) == 0xC0 && i + 1 < n &&
+                       (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 && c >= 0xC2) {
+                out.push_back(input[i]);
+                out.push_back(input[i + 1]);
+                i += 2;
+            } else if ((c & 0xF0) == 0xE0 && i + 2 < n &&
+                       (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
+                       (static_cast<unsigned char>(input[i + 2]) & 0xC0) == 0x80) {
+                out.push_back(input[i]);
+                out.push_back(input[i + 1]);
+                out.push_back(input[i + 2]);
+                i += 3;
+            } else if ((c & 0xF8) == 0xF0 && i + 3 < n &&
+                       (static_cast<unsigned char>(input[i + 1]) & 0xC0) == 0x80 &&
+                       (static_cast<unsigned char>(input[i + 2]) & 0xC0) == 0x80 &&
+                       (static_cast<unsigned char>(input[i + 3]) & 0xC0) == 0x80) {
+                // Skip 4-byte UTF-8 safely (NewStringUTF expects Modified UTF-8, replace >BMP with '?')
+                out.push_back('?');
+                i += 4;
+            } else {
+                out.push_back('?');
+                ++i;
+            }
+        }
+        return out;
+    };
+
     auto makeStr = [&](const std::string& s) {
-        return env->NewStringUTF(s.c_str());
+        return env->NewStringUTF(sanitizeUtf8(s).c_str());
     };
 
     if (!decoded.error.empty()) {
@@ -62,7 +101,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             static_cast<jlong>(0),
             static_cast<jlong>(0),
             -120.0f, -120.0f, 0, 0,
-            -120.0f, -120.0f, 0, 0
+            -120.0f, -120.0f, 0, 0,
+            env->NewObjectArray(0, stringCls, nullptr)
         );
     }
 
@@ -96,6 +136,21 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
 
     const auto& l = decoded.loudness;
     const auto& st = decoded.stereo;
+
+    jobjectArray tagArr = env->NewObjectArray(
+        static_cast<jsize>(decoded.metadata.metadataTags.size()),
+        stringCls,
+        nullptr
+    );
+    for (size_t i = 0; i < decoded.metadata.metadataTags.size(); ++i) {
+        std::string key = decoded.metadata.metadataTags[i].first;
+        std::string val = decoded.metadata.metadataTags[i].second;
+        std::replace(key.begin(), key.end(), '\t', ' ');
+        std::replace(val.begin(), val.end(), '\t', ' ');
+        jstring jEntry = makeStr(key + "\t" + val);
+        env->SetObjectArrayElement(tagArr, static_cast<jsize>(i), jEntry);
+        env->DeleteLocalRef(jEntry);
+    }
 
     return env->NewObject(
         resultCls, ctor,
@@ -149,7 +204,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         l.ch2PeakDbfs,
         l.ch2RmsDbfs,
         l.ch2DrScore,
-        l.ch2ClippedSamples
+        l.ch2ClippedSamples,
+        tagArr
     );
 }
 

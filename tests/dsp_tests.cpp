@@ -296,6 +296,23 @@ int main() {
         assert(res.detectedCutoffHz >= 21200.0f && res.detectedCutoffHz <= 23600.0f);
     }
 
+    // 15) Unrelated songs/signals must be flagged as UNRELATED_AUDIO rather than DIFFERENT_MASTER
+    {
+        const int32_t sr = 44100;
+        const size_t n = static_cast<size_t>(sr) * 3;
+        std::vector<float> a(n), b(n);
+        for (size_t i = 0; i < n; ++i) {
+            double t = static_cast<double>(i) / sr;
+            a[i] = 0.40f * std::sin(2.0 * M_PI * 330.0 * t);
+            b[i] = 0.40f * std::sin(2.0 * M_PI * 711.7 * t);
+        }
+        auto res = qaudio::NullTestEngine::compareBuffers(a, b, sr, 4096, qaudio::WindowType::HANN);
+        std::cout << "[Test 15] Unrelated corr=" << res.correlation
+                  << " depth=" << res.nullDepthDb
+                  << " verdict=" << static_cast<int>(res.verdict) << "\n";
+        assert(res.verdict == qaudio::NullTestVerdict::UNRELATED_AUDIO);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

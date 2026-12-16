@@ -11,8 +11,10 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstring>
+#include <set>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -248,11 +250,38 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
         out.metadata.durationSeconds = static_cast<double>(fmtCtx->duration) / AV_TIME_BASE;
     }
 
-    if (AVDictionaryEntry* tag = av_dict_get(fmtCtx->metadata, "encoder", nullptr, 0)) {
-        out.metadata.encoderTag = tag->value ? tag->value : "";
-    } else if (AVDictionaryEntry* stag = av_dict_get(stream->metadata, "encoder", nullptr, 0)) {
-        out.metadata.encoderTag = stag->value ? stag->value : "";
-    }
+    std::set<std::string> seenPairs;
+    auto appendDictTags = [&](const AVDictionary* dict) {
+        if (!dict) return;
+        AVDictionaryEntry* entry = nullptr;
+        while ((entry = av_dict_get(dict, "", entry, AV_DICT_IGNORE_SUFFIX)) != nullptr) {
+            std::string key = entry->key ? entry->key : "";
+            std::string val = entry->value ? entry->value : "";
+            if (key.empty() || val.empty()) continue;
+
+            std::string lowerKey = key;
+            std::transform(lowerKey.begin(), lowerKey.end(), lowerKey.begin(),
+                [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+            if (lowerKey == "metadata_block_picture" || lowerKey == "apic" || lowerKey == "cover") {
+                val = "[Embedded Image]";
+            } else if (val.size() > 600) {
+                val = val.substr(0, 597) + "...";
+            }
+
+            if (out.metadata.encoderTag.empty() &&
+                (lowerKey == "encoder" || lowerKey == "tool" || lowerKey == "encoded_by" || lowerKey == "writing_library")) {
+                out.metadata.encoderTag = val;
+            }
+
+            std::string dedup = lowerKey + "\n" + val;
+            if (seenPairs.insert(dedup).second) {
+                out.metadata.metadataTags.emplace_back(std::move(key), std::move(val));
+            }
+        }
+    };
+    appendDictTags(fmtCtx->metadata);
+    appendDictTags(stream->metadata);
 
     FftEngine fft(fftSize, windowType);
     fft.beginStream(

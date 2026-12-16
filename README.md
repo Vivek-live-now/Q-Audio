@@ -15,9 +15,9 @@
 
 ## Architecture
 - **UI & Audio:** Kotlin + Jetpack Compose (Material 3 Dynamic Album-Art Glass theme), `MediaPlayer`, `DiffAudioPlayer` (`AudioTrack`)
-- **Native DSP Engine:** C++17 (`app/src/main/cpp/`) decoupled from Android/JNI so core DSP logic compiles and tests directly on Linux/Termux
+- **Native DSP Engine:** C++17 (`app/src/main/cpp/`) decoupled from Android/JNI so core DSP logic compiles and tests cleanly standalone
 
-## Running Native C++ DSP Tests (Termux / Linux)
+## Running Native C++ DSP Tests (CLI)
 ```bash
 clang++ -std=c++17 -O2 -Wall -Wextra -Werror -Iapp/src/main/cpp \
   tests/dsp_tests.cpp \

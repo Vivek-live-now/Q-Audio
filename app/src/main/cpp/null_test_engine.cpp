@@ -496,6 +496,9 @@ NullTestReport NullTestSession::finish() {
     } else if (out.nullDepthDb <= -22.0f && out.correlation >= 0.95f) {
         out.verdict = NullTestVerdict::LOSSY_ARTIFACTS;
         out.explanation = "High waveform correlation with structured residual — typical of lossy compression, cutoff, or subtle EQ.";
+    } else if (std::abs(out.correlation) < 0.10f && std::abs(alignment_.correlation) < 0.12f && out.nullDepthDb > -6.0f) {
+        out.verdict = NullTestVerdict::UNRELATED_AUDIO;
+        out.explanation = "Waveforms are uncorrelated across the alignment search window — these appear to be two completely different tracks or recordings.";
     } else {
         out.verdict = NullTestVerdict::DIFFERENT_MASTER;
         out.explanation = "Large residual energy — different master, level/timing drift, or distinct mix processing.";

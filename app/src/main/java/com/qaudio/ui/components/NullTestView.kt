@@ -265,7 +265,7 @@ fun NullTestDialog(
                     val verdictColor = when (r.verdict) {
                         NullTestVerdict.BIT_IDENTICAL, NullTestVerdict.NEAR_IDENTICAL -> QAudioColors.LabTeal
                         NullTestVerdict.LOSSY_ARTIFACTS, NullTestVerdict.INCONCLUSIVE -> QAudioColors.StatusWarning
-                        NullTestVerdict.DIFFERENT_MASTER -> QAudioColors.StatusDanger
+                        NullTestVerdict.DIFFERENT_MASTER, NullTestVerdict.UNRELATED_AUDIO -> QAudioColors.StatusDanger
                     }
 
                     if (diffFullScreen == 1) {
@@ -377,14 +377,15 @@ fun NullTestDialog(
                                         )
                                     }
                                     Row(modifier = Modifier.fillMaxWidth()) {
+                                        val smpTotal = r.offsetSamples + r.fractionalOffsetSamples
+                                        val offsetStr = if (kotlin.math.abs(r.offsetMs) >= 1000.0) {
+                                            String.format(Locale.US, "%+.2f s (%d smp)", r.offsetMs / 1000.0, smpTotal.roundToInt())
+                                        } else {
+                                            String.format(Locale.US, "%+.2f ms (%.1f smp)", r.offsetMs, smpTotal)
+                                        }
                                         NullMetricCell(
                                             "TIME OFFSET",
-                                            String.format(
-                                                Locale.US,
-                                                "%+.2f ms (%.1f smp)",
-                                                r.offsetMs,
-                                                r.offsetSamples + r.fractionalOffsetSamples
-                                            ),
+                                            offsetStr,
                                             modifier = Modifier.weight(1f)
                                         )
                                         NullMetricCell(
@@ -436,7 +437,10 @@ fun NullTestDialog(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
                                             IconButton(onClick = onToggleDiffPlay) {
                                                 Icon(
                                                     imageVector = if (diffIsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -448,7 +452,9 @@ fun NullTestDialog(
                                                 Text(
                                                     text = "Audition Residual (A − B)",
                                                     style = MaterialTheme.typography.labelLarge,
-                                                    color = QAudioColors.TextPrimary
+                                                    color = QAudioColors.TextPrimary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 Text(
                                                     text = "Boost +${diffBoostDb.toInt()} dB (limiter-protected)",
@@ -457,14 +463,30 @@ fun NullTestDialog(
                                                 )
                                             }
                                         }
-                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                            listOf(0f, 20f, 40f).forEach { db ->
-                                                FilterChip(
-                                                    selected = kotlin.math.abs(diffBoostDb - db) < 0.5f,
-                                                    onClick = { onSetDiffBoostDb(db) },
-                                                    label = { Text("+${db.toInt()}", fontSize = 10.sp) }
-                                                )
-                                            }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Gain:",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = QAudioColors.TextSecondary
+                                        )
+                                        listOf(0f, 20f, 40f).forEach { db ->
+                                            FilterChip(
+                                                selected = kotlin.math.abs(diffBoostDb - db) < 0.5f,
+                                                onClick = { onSetDiffBoostDb(db) },
+                                                label = {
+                                                    Text(
+                                                        text = "+${db.toInt()} dB",
+                                                        fontSize = 11.sp,
+                                                        maxLines = 1,
+                                                        softWrap = false
+                                                    )
+                                                }
+                                            )
                                         }
                                     }
                                     Slider(
@@ -643,6 +665,17 @@ private fun buildQualityComparisonSummary(
             badgeText = "IDENTICAL AUDIO",
             badgeColor = QAudioColors.LabTeal,
             reason = "Both files cancel to noise floor — identical PCM audio."
+        )
+    }
+    if (nullResult.verdict == NullTestVerdict.UNRELATED_AUDIO) {
+        return QualitySummary(
+            badgeText = "DIFFERENT SONGS",
+            badgeColor = QAudioColors.StatusWarning,
+            reason = String.format(
+                Locale.US,
+                "Waveforms are uncorrelated (r = %.4f) — showing raw file specs only; null comparison requires two versions of the same track.",
+                nullResult.correlation
+            )
         )
     }
 

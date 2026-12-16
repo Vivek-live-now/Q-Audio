@@ -348,31 +348,81 @@ fun MetadataPanel(
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
-        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MetaRow("Codec / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}")
-            MetaRow("Decoded Format", result.decodedSampleFormat.ifBlank { "unknown" })
-            MetaRow(
-                "Sample Rate / Nyquist",
-                String.format(
-                    Locale.US,
-                    "%d Hz / %.1f kHz",
-                    result.sampleRate,
-                    (result.sampleRate / 2f) / 1000f
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+            colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Technical Stream Metadata",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = QAudioColors.TextPrimary
                 )
-            )
-            MetaRow("Bit Depth", "${result.containerBits}-bit (eff ${result.effectiveBits}-bit)")
-            MetaRow("Channels", if (result.channels == 2) "2 (Stereo)" else "${result.channels}")
-            MetaRow("Duration", formatDuration(result.durationSeconds))
-            MetaRow("File Size", formatFileSizeCompact(result.fileSizeBytes))
-            MetaRow("Total Samples", formatSampleCount(result.totalSamples))
-            MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless")
-            MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" })
+                MetaRow("Codec / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}")
+                MetaRow("Decoded Format", result.decodedSampleFormat.ifBlank { "unknown" })
+                MetaRow(
+                    "Sample Rate / Nyquist",
+                    String.format(
+                        Locale.US,
+                        "%d Hz / %.1f kHz",
+                        result.sampleRate,
+                        (result.sampleRate / 2f) / 1000f
+                    )
+                )
+                MetaRow("Bit Depth", "${result.containerBits}-bit (eff ${result.effectiveBits}-bit)")
+                MetaRow("Channels", if (result.channels == 2) "2 (Stereo)" else "${result.channels}")
+                MetaRow("Duration", formatDuration(result.durationSeconds))
+                MetaRow("File Size", formatFileSizeCompact(result.fileSizeBytes))
+                MetaRow("Total Samples", formatSampleCount(result.totalSamples))
+                MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless")
+                MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" })
+            }
+        }
+
+        val tags = result.embeddedTags
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+            colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+        ) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Embedded File Tags (${tags.size})",
+                    style = MaterialTheme.typography.titleSmall,
+                    color = QAudioColors.TextPrimary
+                )
+                if (tags.isEmpty()) {
+                    Text(
+                        text = "No embedded container or stream metadata tags found.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = QAudioColors.TextSecondary
+                    )
+                } else {
+                    tags.forEach { (key, value) ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = key.uppercase(Locale.US),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = dynTheme.secondaryAccent
+                            )
+                            Text(
+                                text = value,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = QAudioColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

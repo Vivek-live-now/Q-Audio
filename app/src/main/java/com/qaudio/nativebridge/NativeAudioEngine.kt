@@ -65,10 +65,18 @@ class NativeAnalysisResult(
     val ch2PeakDbfs: Float = -120f,
     val ch2RmsDbfs: Float = -120f,
     val ch2DrScore: Int = 0,
-    val ch2ClippedSamples: Int = 0
+    val ch2ClippedSamples: Int = 0,
+    val rawMetadataTags: Array<String> = emptyArray()
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)
+
+    val embeddedTags: List<Pair<String, String>>
+        get() = rawMetadataTags.mapNotNull { entry ->
+            val sep = entry.indexOf('\t')
+            if (sep <= 0) null
+            else entry.substring(0, sep) to entry.substring(sep + 1)
+        }
 }
 
 enum class NullTestVerdict(val code: Int, val label: String) {
@@ -76,7 +84,8 @@ enum class NullTestVerdict(val code: Int, val label: String) {
     NEAR_IDENTICAL(1, "NEAR IDENTICAL"),
     LOSSY_ARTIFACTS(2, "LOSSY ARTIFACTS"),
     DIFFERENT_MASTER(3, "DIFFERENT MASTER"),
-    INCONCLUSIVE(4, "INCONCLUSIVE");
+    INCONCLUSIVE(4, "INCONCLUSIVE"),
+    UNRELATED_AUDIO(5, "UNRELATED TRACKS");
 
     companion object {
         fun fromCode(code: Int): NullTestVerdict =

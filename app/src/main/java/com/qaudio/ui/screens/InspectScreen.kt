@@ -53,6 +53,7 @@ import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.ExperimentalMaterial3Api
+import com.qaudio.ui.components.LivePlaybackStrip
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
@@ -285,6 +286,16 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 }
             }
 
+            LivePlaybackStrip(
+                result = success.result,
+                isPlaying = isPlaying,
+                playbackProgress = playbackProgress,
+                dbFloor = settings.dbFloor,
+                compact = true,
+                onTogglePlayPause = { viewModel.togglePlayPause(context) },
+                onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
+            )
+
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when (selectedTab) {
                     0 -> SpectrogramCanvas(
@@ -505,6 +516,16 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 onCompareNullTest = {
                                     nullTestPicker.launch(arrayOf("audio/*", "*/*"))
                                 }
+                            )
+
+                            LivePlaybackStrip(
+                                result = state.result,
+                                isPlaying = isPlaying,
+                                playbackProgress = playbackProgress,
+                                dbFloor = settings.dbFloor,
+                                compact = false,
+                                onTogglePlayPause = { viewModel.togglePlayPause(context) },
+                                onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                             )
 
                             val tabs = listOf("Spectro", "RTA", "LUFS", "Stereo", "Bits")

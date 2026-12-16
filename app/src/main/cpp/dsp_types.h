@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace qaudio {
@@ -33,6 +34,7 @@ struct AudioMetadata {
     int64_t fileSizeBytes = 0;
     uint64_t totalSamples = 0;
     bool isLosslessCodec = false;
+    std::vector<std::pair<std::string, std::string>> metadataTags;
 };
 
 struct BitDepthStats {
@@ -108,7 +110,8 @@ enum class NullTestVerdict {
     NEAR_IDENTICAL = 1,
     LOSSY_ARTIFACTS = 2,
     DIFFERENT_MASTER = 3,
-    INCONCLUSIVE = 4
+    INCONCLUSIVE = 4,
+    UNRELATED_AUDIO = 5
 };
 
 struct NullTestReport {
