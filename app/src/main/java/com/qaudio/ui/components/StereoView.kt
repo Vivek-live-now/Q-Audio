@@ -3,6 +3,7 @@ package com.qaudio.ui.components
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -68,6 +69,7 @@ fun StereoView(
         Card(
             modifier = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
             colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(
@@ -190,6 +192,7 @@ fun StereoView(
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
             colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

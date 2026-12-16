@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -159,25 +160,49 @@ fun InspectScreen(viewModel: InspectViewModel) {
         DynamicLabTheme()
     }
     val animAccent by animateColorAsState(targetTheme.accent, tween(650, easing = FastOutSlowInEasing), label = "accent")
+    val animSecondary by animateColorAsState(targetTheme.secondaryAccent, tween(650, easing = FastOutSlowInEasing), label = "secondary")
+    val animTertiary by animateColorAsState(targetTheme.tertiaryAccent, tween(650, easing = FastOutSlowInEasing), label = "tertiary")
     val animTopBg by animateColorAsState(targetTheme.backdropTop, tween(650, easing = FastOutSlowInEasing), label = "topBg")
     val animBotBg by animateColorAsState(targetTheme.backdropBottom, tween(650, easing = FastOutSlowInEasing), label = "botBg")
     val animCard by animateColorAsState(targetTheme.cardSurface, tween(650, easing = FastOutSlowInEasing), label = "cardBg")
     val animPill by animateColorAsState(targetTheme.pillBackground, tween(650, easing = FastOutSlowInEasing), label = "pillBg")
-    val animatedTheme = DynamicLabTheme(animAccent, animTopBg, animBotBg, animCard, animPill)
+    val animatedTheme = DynamicLabTheme(
+        accent = animAccent,
+        secondaryAccent = animSecondary,
+        tertiaryAccent = animTertiary,
+        backdropTop = animTopBg,
+        backdropBottom = animBotBg,
+        cardSurface = animCard,
+        pillBackground = animPill,
+        blurredBackdrop = targetTheme.blurredBackdrop
+    )
 
     CompositionLocalProvider(LocalDynamicLabTheme provides animatedTheme) {
     if (isFullScreen && uiState is InspectUiState.Success) {
         val success = uiState as InspectUiState.Success
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(animatedTheme.backdropTop, Color.Black)))
+        ) {
+            if (animatedTheme.blurredBackdrop != null) {
+                Image(
+                    bitmap = animatedTheme.blurredBackdrop,
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    alpha = 0.25f,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black)
                 .safeDrawingPadding()
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(animatedTheme.backdropTop)
+                    .background(animatedTheme.backdropTop.copy(alpha = 0.72f))
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -276,12 +301,40 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 }
             }
         }
+        }
     } else {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(listOf(animatedTheme.backdropTop, animatedTheme.backdropBottom)))
         ) {
+            Crossfade(
+                targetState = animatedTheme.blurredBackdrop,
+                animationSpec = tween(650),
+                label = "blurredCoverBg"
+            ) { bgBmp ->
+                if (bgBmp != null) {
+                    Image(
+                        bitmap = bgBmp,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        alpha = 0.44f,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                animatedTheme.backdropTop.copy(alpha = 0.35f),
+                                animatedTheme.backdropBottom.copy(alpha = 0.78f)
+                            )
+                        )
+                    )
+            )
         Scaffold(
             containerColor = Color.Transparent,
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -428,8 +481,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         shape = SegmentedButtonDefaults.itemShape(index, tabs.size),
                                         colors = SegmentedButtonDefaults.colors(
                                             activeContainerColor = animatedTheme.pillBackground,
-                                            activeContentColor = animatedTheme.accent,
-                                            inactiveContainerColor = animatedTheme.cardSurface.copy(alpha = 0.7f),
+                                            activeContentColor = animatedTheme.secondaryAccent,
+                                            inactiveContainerColor = animatedTheme.cardSurface.copy(alpha = 0.55f),
                                             inactiveContentColor = QAudioColors.TextSecondary
                                         ),
                                         icon = {}
@@ -480,8 +533,9 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                                         }
                                                     },
                                                     colors = FilterChipDefaults.filterChipColors(
-                                                        selectedContainerColor = animatedTheme.accent.copy(alpha = 0.22f),
-                                                        selectedLabelColor = animatedTheme.accent
+                                                        selectedContainerColor = animatedTheme.tertiaryAccent.copy(alpha = 0.24f),
+                                                        selectedLabelColor = animatedTheme.tertiaryAccent,
+                                                        containerColor = animatedTheme.cardSurface.copy(alpha = 0.50f)
                                                     ),
                                                     label = { Text(label, fontSize = 11.sp) }
                                                 )
@@ -494,7 +548,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                             Icon(
                                                 imageVector = Icons.Default.Download,
                                                 contentDescription = "Export Spectrogram PNG",
-                                                tint = animatedTheme.accent
+                                                tint = animatedTheme.secondaryAccent
                                             )
                                         }
                                     }

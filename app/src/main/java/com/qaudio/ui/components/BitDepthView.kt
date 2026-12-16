@@ -3,6 +3,7 @@ package com.qaudio.ui.components
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -59,6 +60,7 @@ fun BitDepthView(
     Card(
         modifier = cardMod,
         shape = RoundedCornerShape(if (isFullScreen) 0.dp else 16.dp),
+        border = if (isFullScreen) null else BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
         colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
     ) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
@@ -195,7 +197,7 @@ fun SpectrumRtaView(
                 }
 
                 drawPath(peakPath, color = dynTheme.accent, style = Stroke(width = 2.5f))
-                drawPath(meanPath, color = QAudioColors.LabTeal.copy(alpha = 0.7f), style = Stroke(width = 2f))
+                drawPath(meanPath, color = dynTheme.secondaryAccent.copy(alpha = 0.78f), style = Stroke(width = 2f))
             }
         }
 
@@ -229,6 +231,7 @@ fun MetadataPanel(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
         colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
     ) {
         Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
