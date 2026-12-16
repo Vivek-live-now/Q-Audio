@@ -205,6 +205,23 @@ fun NullTestDialog(
                 is NullTestUiState.Success -> {
                     val r = state.result
                     val spectralResult = remember(r) { r.asSpectralAnalysisResult() }
+                    val bothCleanLossless = state.resultA?.let { a ->
+                        state.resultB?.let { b ->
+                            a.isLosslessCodec && b.isLosslessCodec &&
+                                a.verdict != ForensicVerdict.LOSSY_TRANSCODE &&
+                                b.verdict != ForensicVerdict.LOSSY_TRANSCODE
+                        }
+                    } ?: false
+                    val verdictLabel = if (r.verdict == NullTestVerdict.LOSSY_ARTIFACTS && bothCleanLossless) {
+                        "SRC / MASTER DIFF"
+                    } else {
+                        r.verdict.label
+                    }
+                    val verdictExplanation = if (r.verdict == NullTestVerdict.LOSSY_ARTIFACTS && bothCleanLossless) {
+                        "Both sources are verified lossless; residual comes from sample-rate filtering, limiting, or subtle mastering differences."
+                    } else {
+                        r.explanation
+                    }
                     val verdictColor = when (r.verdict) {
                         NullTestVerdict.BIT_IDENTICAL, NullTestVerdict.NEAR_IDENTICAL -> QAudioColors.LabTeal
                         NullTestVerdict.LOSSY_ARTIFACTS, NullTestVerdict.INCONCLUSIVE -> QAudioColors.StatusWarning
@@ -256,7 +273,7 @@ fun NullTestDialog(
                                                 .padding(horizontal = 12.dp, vertical = 6.dp)
                                         ) {
                                             Text(
-                                                text = r.verdict.label,
+                                                text = verdictLabel,
                                                 color = verdictColor,
                                                 style = MaterialTheme.typography.labelLarge,
                                                 fontWeight = FontWeight.Bold
@@ -274,7 +291,7 @@ fun NullTestDialog(
                                     }
 
                                     Text(
-                                        text = r.explanation,
+                                        text = verdictExplanation,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = QAudioColors.TextSecondary
                                     )
@@ -441,6 +458,11 @@ private fun QualityScorecardCard(
                 "Format",
                 String.format(Locale.US, "%s %.1fk", a.codecName.uppercase(Locale.US), a.sampleRate / 1000f),
                 String.format(Locale.US, "%s %.1fk", b.codecName.uppercase(Locale.US), b.sampleRate / 1000f)
+            )
+            ScoreRow(
+                "File Size",
+                formatFileSizeCompact(a.fileSizeBytes),
+                formatFileSizeCompact(b.fileSizeBytes)
             )
             ScoreRow(
                 "Cutoff",

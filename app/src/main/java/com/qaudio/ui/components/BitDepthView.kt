@@ -231,7 +231,7 @@ fun MetadataPanel(
             MetaRow("Bit Depth", "${result.containerBits}-bit (eff ${result.effectiveBits}-bit)")
             MetaRow("Channels", if (result.channels == 2) "2 (Stereo)" else "${result.channels}")
             MetaRow("Duration", formatDuration(result.durationSeconds))
-            MetaRow("File Size", formatFileSize(result.fileSizeBytes))
+            MetaRow("File Size", formatFileSizeCompact(result.fileSizeBytes))
             MetaRow("Total Samples", formatSampleCount(result.totalSamples))
             MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless")
             MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" })
@@ -254,7 +254,7 @@ private fun formatDuration(seconds: Double): String {
     return String.format(Locale.US, "%d:%02d", mins, secs)
 }
 
-private fun formatFileSize(bytes: Long): String {
+internal fun formatFileSizeCompact(bytes: Long): String {
     if (bytes <= 0L) return "Unknown"
     val mb = bytes / (1024.0 * 1024.0)
     return if (mb >= 1.0) {

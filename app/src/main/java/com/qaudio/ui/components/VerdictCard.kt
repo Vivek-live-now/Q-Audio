@@ -87,6 +87,15 @@ fun VerdictCard(
 
                 if (queueTotal > 1) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (result.fileSizeBytes > 0L) {
+                            Text(
+                                text = formatFileSizeCompact(result.fileSizeBytes),
+                                style = MonoReadoutStyle,
+                                fontSize = 11.sp,
+                                color = QAudioColors.TextSecondary,
+                                modifier = Modifier.padding(end = 6.dp)
+                            )
+                        }
                         IconButton(
                             onClick = { onPreviousTrack?.invoke() },
                             modifier = Modifier.size(30.dp)
@@ -116,8 +125,15 @@ fun VerdictCard(
                     }
                 } else {
                     Text(
-                        text = String.format(Locale.US, "%.0f%% conf", result.confidence * 100f),
+                        text = buildString {
+                            if (result.fileSizeBytes > 0L) {
+                                append(formatFileSizeCompact(result.fileSizeBytes))
+                                append(" • ")
+                            }
+                            append(String.format(Locale.US, "%.0f%% conf", result.confidence * 100f))
+                        },
                         style = MonoReadoutStyle,
+                        fontSize = 12.sp,
                         color = QAudioColors.TextSecondary
                     )
                 }
