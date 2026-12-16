@@ -354,7 +354,7 @@ object ForensicGlossaryCatalog {
                         Locale.US,
                         "Displaying 0–%.1f kHz • Detected cutoff %.1f kHz (%s).",
                         it.maxFreqHz / 1000f,
-                        it.cutoffHz / 1000f,
+                        it.detectedCutoffHz / 1000f,
                         it.verdict.label
                     )
                 }
@@ -370,10 +370,10 @@ object ForensicGlossaryCatalog {
                 res?.let {
                     String.format(
                         Locale.US,
-                        "Cutoff near %.1f kHz (Nyquist %.1f kHz), ultrasonic RMS %.1f dBFS.",
-                        it.cutoffHz / 1000f,
+                        "Cutoff near %.1f kHz across 0–%.1f kHz span (%s).",
+                        it.detectedCutoffHz / 1000f,
                         it.maxFreqHz / 1000f,
-                        it.ultrasonicEnergyDb
+                        it.verdict.label
                     )
                 }
             }

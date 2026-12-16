@@ -967,7 +967,7 @@ private fun buildNullTestReport(state: NullTestUiState.Success): String {
         appendLine("File B: ${state.fileNameB}")
         appendLine("Channel: $chLabel")
         appendLine("Verdict: ${r.verdict.label}")
-        appendLine(String.format(Locale.US, "Null Depth: %.2f dB (RMS residual %.2f dBFS)", r.nullDepthDb, r.diffRmsDbfs))
+        appendLine(String.format(Locale.US, "Null Depth: %.2f dB (RMS residual %.2f dBFS)", r.nullDepthDb, r.residualRmsDbfs))
         appendLine(String.format(Locale.US, "Peak Residual: %.2f dB @ %d:%02d", r.maxDiffRelDb, peakSec / 60, peakSec % 60))
         appendLine(String.format(Locale.US, "Correlation: %.6f", r.correlation))
         appendLine(
@@ -980,7 +980,7 @@ private fun buildNullTestReport(state: NullTestUiState.Success): String {
                 r.targetSampleRate
             )
         )
-        appendLine(String.format(Locale.US, "Gain Match: %+.3f dB • Polarity: %s", r.gainMatchDb, if (r.polarityInverted) "Inverted" else "Normal"))
+        appendLine(String.format(Locale.US, "Gain Diff: %+.3f dB • Polarity: %s", r.gainDiffDb, if (r.isPolarityInverted) "Inverted" else "Normal"))
         state.resultA?.let { a ->
             appendLine(String.format(Locale.US, "A Specs: %s | %.1f kHz %d-bit | %.1f LUFS | %+.2f dBTP | DR%d | %d clips", a.codecName, a.sampleRate / 1000f, a.containerBits, a.integratedLufs, a.truePeakDbtp, a.drScore, a.clippedSamples))
         }
