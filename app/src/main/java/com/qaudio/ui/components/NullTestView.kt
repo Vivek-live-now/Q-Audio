@@ -532,10 +532,12 @@ private fun buildQualityComparisonSummary(
         notes += "B has cleaner source integrity (${b.verdict.label} vs ${a.verdict.label})"
     }
 
-    if (a.detectedCutoffHz > b.detectedCutoffHz + 2000f) {
+    val validHighExtA = a.verdict == ForensicVerdict.TRUE_HIRES || a.verdict == ForensicVerdict.CD_QUALITY
+    val validHighExtB = b.verdict == ForensicVerdict.TRUE_HIRES || b.verdict == ForensicVerdict.CD_QUALITY
+    if (validHighExtA && a.detectedCutoffHz > b.detectedCutoffHz + 2000f) {
         scoreA += 2
         notes += String.format(Locale.US, "A extends higher (%.1f vs %.1f kHz)", a.detectedCutoffHz / 1000f, b.detectedCutoffHz / 1000f)
-    } else if (b.detectedCutoffHz > a.detectedCutoffHz + 2000f) {
+    } else if (validHighExtB && b.detectedCutoffHz > a.detectedCutoffHz + 2000f) {
         scoreB += 2
         notes += String.format(Locale.US, "B extends higher (%.1f vs %.1f kHz)", b.detectedCutoffHz / 1000f, a.detectedCutoffHz / 1000f)
     }
@@ -548,6 +550,12 @@ private fun buildQualityComparisonSummary(
     } else if (cleanPeakB && !cleanPeakA) {
         scoreB += 2
         notes += String.format(Locale.US, "B avoids inter-sample clipping (%+.2f vs %+.2f dBTP)", b.truePeakDbtp, a.truePeakDbtp)
+    } else if (b.clippedSamples >= maxOf(10, a.clippedSamples * 3) && b.clippedSamples - a.clippedSamples >= 200) {
+        scoreA += 2
+        notes += "A has far fewer clipped samples (${a.clippedSamples} vs ${b.clippedSamples})"
+    } else if (a.clippedSamples >= maxOf(10, b.clippedSamples * 3) && a.clippedSamples - b.clippedSamples >= 200) {
+        scoreB += 2
+        notes += "B has far fewer clipped samples (${b.clippedSamples} vs ${a.clippedSamples})"
     }
 
     if (a.drScore >= b.drScore + 2) {

@@ -112,12 +112,43 @@ CutoffAnalysis CutoffDetector::analyze(
            << " kHz in a " << (sampleRate / 1000.0f) << " kHz container (likely upsampled CD/48k master).";
         out.explanation = ss.str();
     } else if (sampleRate > 48000) {
-        out.verdict = ForensicVerdict::TRUE_HIRES;
-        out.confidence = 0.90f;
-        std::ostringstream ss;
-        ss << "Continuous spectral content up to "
-           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
-        out.explanation = ss.str();
+        // Check for a CD-Nyquist V-notch (~21.5-23.6 kHz) followed by an ultrasonic rebound
+        // (characteristic of upsampling aliasing / HF replication rather than native hi-res).
+        const auto& meanCurve = (!spec.meanSpectrumDb.empty()) ? spec.meanSpectrumDb : peak;
+        const float preBandDb = bandMeanDb(meanCurve, nyquist, 18500.0f, 20500.0f);
+        float minNotchDb = 0.0f;
+        float notchFreqHz = 22050.0f;
+        for (float f = 21200.0f; f <= 23600.0f; f += 400.0f) {
+            float v = bandMeanDb(meanCurve, nyquist, f - 200.0f, f + 200.0f);
+            if (f == 21200.0f || v < minNotchDb) {
+                minNotchDb = v;
+                notchFreqHz = f;
+            }
+        }
+        float reboundDb = -120.0f;
+        for (float f = 24000.0f; f <= std::min(nyquist * 0.90f, 29000.0f); f += 1000.0f) {
+            float v = bandMeanDb(meanCurve, nyquist, f, f + 1000.0f);
+            if (v > reboundDb) reboundDb = v;
+        }
+        const float dropFromPre = preBandDb - minNotchDb;
+        const float riseAboveNotch = reboundDb - minNotchDb;
+
+        if (minNotchDb <= -88.0f && dropFromPre >= 18.0f && riseAboveNotch >= 12.0f) {
+            out.verdict = ForensicVerdict::UPSAMPLED_CD;
+            out.confidence = 0.87f;
+            out.detectedCutoffHz = notchFreqHz;
+            std::ostringstream ss;
+            ss << "Sharp notch at " << static_cast<int>(notchFreqHz / 100.0f) / 10.0f
+               << " kHz followed by ultrasonic rebound (likely upsampling aliasing or HF synthesis).";
+            out.explanation = ss.str();
+        } else {
+            out.verdict = ForensicVerdict::TRUE_HIRES;
+            out.confidence = 0.90f;
+            std::ostringstream ss;
+            ss << "Continuous spectral content up to "
+               << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
+            out.explanation = ss.str();
+        }
     } else if (sampleRate == 48000 && detectedCutoff < 22200.0f) {
         out.verdict = ForensicVerdict::CD_QUALITY;
         out.confidence = 0.90f;
