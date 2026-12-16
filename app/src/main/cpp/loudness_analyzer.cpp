@@ -20,7 +20,9 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     curSubSamples_ = 0;
     curSubEnergyL_ = 0.0;
     curSubEnergyR_ = 0.0;
+    curSubPeak_ = 0.0f;
     subEnergies_.clear();
+    subPeaks_.clear();
 
     drBlockSamples_ = std::max<size_t>(1, static_cast<size_t>(sampleRate_ * 3));
     curDrSamples_ = 0;
@@ -161,6 +163,8 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             float kwR = hpfR_.process(preR_.process(r));
             curSubEnergyR_ += static_cast<double>(kwR) * kwR;
         }
+        if (absL > curSubPeak_) curSubPeak_ = absL;
+        if (stereo && absR > curSubPeak_) curSubPeak_ = absR;
         curSubSamples_++;
 
         if (curSubSamples_ >= step100msSamples_) {
@@ -169,9 +173,11 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
                 e += curSubEnergyR_ / static_cast<double>(curSubSamples_);
             }
             subEnergies_.push_back(e);
+            subPeaks_.push_back(curSubPeak_);
             curSubSamples_ = 0;
             curSubEnergyL_ = 0.0;
             curSubEnergyR_ = 0.0;
+            curSubPeak_ = 0.0f;
         }
 
         // 3 s DR accumulation
@@ -280,16 +286,35 @@ LoudnessStats LoudnessAnalyzer::finish() const {
     if (subEnergies_.size() >= 4) {
         std::vector<double> blockEnergy;
         std::vector<double> blockLufs;
+        std::vector<float> allMomLufs;
         blockEnergy.reserve(subEnergies_.size() - 3);
         blockLufs.reserve(subEnergies_.size() - 3);
+        allMomLufs.reserve(subEnergies_.size() - 3);
 
         for (size_t i = 0; i + 3 < subEnergies_.size(); ++i) {
             double z = 0.25 * (subEnergies_[i] + subEnergies_[i + 1] + subEnergies_[i + 2] + subEnergies_[i + 3]);
-            double l = (z > 1e-12) ? (-0.691 + 10.0 * std::log10(z)) : -120.0;
+            double l = (z > 1e-12) ? (-0.691 + 10.0 * std::log10(z)) : -70.0;
+            allMomLufs.push_back(static_cast<float>(std::clamp(l, -70.0, 6.0)));
             if (l > -70.0) {
                 blockEnergy.push_back(z);
                 blockLufs.push_back(l);
             }
+        }
+
+        const size_t kTargetPts = 240;
+        const size_t rawCount = allMomLufs.size();
+        const size_t outCount = std::min(kTargetPts, rawCount);
+        out.momentaryLufsTimeline.reserve(outCount);
+        out.blockPeakDbfsTimeline.reserve(outCount);
+        for (size_t idx = 0; idx < outCount; ++idx) {
+            size_t b = (outCount > 1) ? ((idx * (rawCount - 1)) / (outCount - 1)) : 0;
+            out.momentaryLufsTimeline.push_back(allMomLufs[b]);
+            size_t peakIdx = std::min(b + 3, subPeaks_.size() - 1);
+            float maxP = subPeaks_[peakIdx];
+            for (size_t k = b; k <= peakIdx; ++k) {
+                if (subPeaks_[k] > maxP) maxP = subPeaks_[k];
+            }
+            out.blockPeakDbfsTimeline.push_back(toDb(maxP, -120.0));
         }
 
         if (!blockEnergy.empty()) {

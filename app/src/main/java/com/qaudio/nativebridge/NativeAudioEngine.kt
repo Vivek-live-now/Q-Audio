@@ -66,7 +66,10 @@ class NativeAnalysisResult(
     val ch2RmsDbfs: Float = -120f,
     val ch2DrScore: Int = 0,
     val ch2ClippedSamples: Int = 0,
-    val rawMetadataTags: Array<String> = emptyArray()
+    val rawMetadataTags: Array<String> = emptyArray(),
+    val momentaryLufsTimeline: FloatArray = FloatArray(0),
+    val blockPeakDbfsTimeline: FloatArray = FloatArray(0),
+    val liveBitActivitySlices: FloatArray = FloatArray(0)
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)

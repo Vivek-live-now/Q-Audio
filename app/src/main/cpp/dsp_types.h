@@ -82,6 +82,8 @@ struct LoudnessStats {
     float ch2RmsDbfs = -120.0f;
     int32_t ch2DrScore = 0;
     int32_t ch2ClippedSamples = 0;
+    std::vector<float> momentaryLufsTimeline;
+    std::vector<float> blockPeakDbfsTimeline;
 };
 
 struct StereoStats {

@@ -309,14 +309,20 @@ fun InspectScreen(viewModel: InspectViewModel) {
                     1 -> SpectrumRtaView(
                         result = success.result,
                         dbFloor = settings.dbFloor,
+                        playbackProgress = playbackProgress,
+                        isPlaying = isPlaying,
                         isFullScreen = true
                     )
                     2 -> LoudnessView(
                         result = success.result,
+                        playbackProgress = playbackProgress,
+                        isPlaying = isPlaying,
                         isFullScreen = true
                     )
                     3 -> StereoView(
                         result = success.result,
+                        playbackProgress = playbackProgress,
+                        isPlaying = isPlaying,
                         isFullScreen = true
                     )
                     else -> Column(
@@ -327,7 +333,11 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             .padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        BitDepthView(result = success.result)
+                        BitDepthView(
+                            result = success.result,
+                            playbackProgress = playbackProgress,
+                            isPlaying = isPlaying
+                        )
                         MetadataPanel(result = success.result)
                     }
                 }
@@ -632,12 +642,26 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 }
                                 1 -> SpectrumRtaView(
                                     result = state.result,
-                                    dbFloor = settings.dbFloor
+                                    dbFloor = settings.dbFloor,
+                                    playbackProgress = playbackProgress,
+                                    isPlaying = isPlaying
                                 )
-                                2 -> LoudnessView(result = state.result)
-                                3 -> StereoView(result = state.result)
+                                2 -> LoudnessView(
+                                    result = state.result,
+                                    playbackProgress = playbackProgress,
+                                    isPlaying = isPlaying
+                                )
+                                3 -> StereoView(
+                                    result = state.result,
+                                    playbackProgress = playbackProgress,
+                                    isPlaying = isPlaying
+                                )
                                 else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                    BitDepthView(result = state.result)
+                                    BitDepthView(
+                                        result = state.result,
+                                        playbackProgress = playbackProgress,
+                                        isPlaying = isPlaying
+                                    )
                                     MetadataPanel(result = state.result)
                                 }
                             }

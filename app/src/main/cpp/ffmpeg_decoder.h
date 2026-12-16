@@ -17,6 +17,7 @@ struct DecodedAnalysisInput {
     LoudnessStats loudness;
     StereoStats stereo;
     std::vector<int32_t> rawIntSamples;
+    std::vector<float> liveBitActivitySlices;
     std::string error;
 };
 

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +43,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.NativeAnalysisResult
@@ -54,6 +56,8 @@ import kotlin.math.roundToInt
 @Composable
 fun BitDepthView(
     result: NativeAnalysisResult,
+    playbackProgress: Float = 0f,
+    isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -63,6 +67,12 @@ fun BitDepthView(
         bitReveal.snapTo(0f)
         bitReveal.animateTo(1f, tween(durationMillis = 520, easing = FastOutSlowInEasing))
     }
+
+    val sliceCount = result.liveBitActivitySlices.size / 32
+    val isLive = (isPlaying || playbackProgress > 0.001f) && sliceCount > 0
+    val activeSlice = if (isLive) {
+        (playbackProgress.coerceIn(0f, 1f) * (sliceCount - 1)).roundToInt().coerceIn(0, sliceCount - 1)
+    } else 0
 
     val cardMod = if (isFullScreen) modifier.fillMaxSize() else modifier.fillMaxWidth()
 
@@ -82,7 +92,11 @@ fun BitDepthView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)",
+                    text = if (isLive) {
+                        "LIVE PCM Bit-Activity (${result.effectiveBits}/${result.containerBits}-bit)"
+                    } else {
+                        "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)"
+                    },
                     style = MaterialTheme.typography.titleSmall,
                     color = QAudioColors.TextPrimary,
                     modifier = Modifier.weight(1f)
@@ -105,9 +119,20 @@ fun BitDepthView(
             ) {
                 val barW = size.width / bits
                 for (b in 0 until bits) {
-                    val act = result.bitActivity.getOrElse(b) { 0f }.coerceIn(0f, 1f) * bitReveal.value
-                    val h = (size.height * act).coerceAtLeast(3f)
-                    val color = if (act > 0.01f) dynTheme.accent else QAudioColors.StatusDanger.copy(alpha = 0.4f)
+                    val baseAct = result.bitActivity.getOrElse(b) { 0f }.coerceIn(0f, 1f) * bitReveal.value
+                    val liveAct = if (isLive) {
+                        result.liveBitActivitySlices.getOrElse(activeSlice * 32 + b) { baseAct }.coerceIn(0f, 1f)
+                    } else baseAct
+                    if (isLive) {
+                        val ghostH = (size.height * baseAct).coerceAtLeast(2f)
+                        drawRect(
+                            color = dynTheme.accent.copy(alpha = 0.22f),
+                            topLeft = Offset(b * barW + 2f, size.height - ghostH),
+                            size = Size((barW - 4f).coerceAtLeast(2f), ghostH)
+                        )
+                    }
+                    val h = (size.height * liveAct).coerceAtLeast(3f)
+                    val color = if (liveAct > 0.01f) dynTheme.accent else QAudioColors.StatusDanger.copy(alpha = 0.4f)
                     drawRect(
                         color = color,
                         topLeft = Offset(b * barW + 2f, size.height - h),
@@ -137,6 +162,8 @@ fun BitDepthView(
 fun SpectrumRtaView(
     result: NativeAnalysisResult,
     dbFloor: Float = -120f,
+    playbackProgress: Float = 0f,
+    isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -151,6 +178,13 @@ fun SpectrumRtaView(
     }
 
     var scrubFraction by remember(result) { mutableStateOf<Float?>(null) }
+    val hasLiveRta = (isPlaying || playbackProgress > 0.001f) &&
+        result.timeColumns > 0 && result.freqBins > 0 &&
+        result.spectrogramDb.size >= result.timeColumns * result.freqBins
+    val liveCol = if (hasLiveRta) {
+        (playbackProgress.coerceIn(0f, 1f) * (result.timeColumns - 1)).roundToInt()
+            .coerceIn(0, result.timeColumns - 1)
+    } else 0
 
     Column(
         modifier = containerMod
@@ -189,6 +223,11 @@ fun SpectrumRtaView(
                             .background(dynTheme.secondaryAccent.copy(alpha = 0.8f))
                     )
                     Text("Mean", fontSize = 10.sp, color = QAudioColors.TextSecondary)
+                    if (hasLiveRta) {
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(Color.White))
+                        Text("Live", fontSize = 10.sp, color = Color.White)
+                    }
                 }
                 Text("?", fontSize = 11.sp, color = QAudioColors.TextSecondary)
             }
@@ -206,6 +245,25 @@ fun SpectrumRtaView(
                     style = MonoReadoutStyle,
                     fontSize = 10.sp,
                     color = dynTheme.accent
+                )
+            } else if (hasLiveRta) {
+                val bins = result.freqBins
+                val base = liveCol * bins
+                var bestBin = 0
+                var bestDb = dbFloor
+                for (b in 0 until bins) {
+                    val v = result.spectrogramDb[base + b]
+                    if (v > bestDb) {
+                        bestDb = v
+                        bestBin = b
+                    }
+                }
+                val liveKhz = ((bestBin.toFloat() / (bins - 1).coerceAtLeast(1)) * result.maxFreqHz) / 1000f
+                Text(
+                    text = String.format(Locale.US, "LIVE Peak %.1fkHz (%.0fdB)", liveKhz, bestDb),
+                    style = MonoReadoutStyle,
+                    fontSize = 10.sp,
+                    color = Color.White
                 )
             } else {
                 Text(
@@ -301,6 +359,27 @@ fun SpectrumRtaView(
 
                 drawPath(peakPath, color = dynTheme.accent, style = Stroke(width = 2.5f))
                 drawPath(meanPath, color = dynTheme.secondaryAccent.copy(alpha = 0.78f), style = Stroke(width = 2f))
+
+                if (hasLiveRta) {
+                    val bins = result.freqBins
+                    val base = liveCol * bins
+                    val livePath = Path()
+                    val bStep = (bins / 360).coerceAtLeast(1)
+                    var lFirst = true
+                    for (b in 0 until bins step bStep) {
+                        val x = (b.toFloat() / (bins - 1).coerceAtLeast(1)) * size.width
+                        val db = result.spectrogramDb[base + b]
+                        val lNorm = ((db - dbFloor) / range).coerceIn(0f, 1f)
+                        val ly = size.height * (1f - lNorm)
+                        if (lFirst) {
+                            livePath.moveTo(x, ly)
+                            lFirst = false
+                        } else {
+                            livePath.lineTo(x, ly)
+                        }
+                    }
+                    drawPath(livePath, color = Color.White.copy(alpha = 0.92f), style = Stroke(width = 2.2f))
+                }
 
                 scrubFraction?.let { frac ->
                     val x = frac * size.width
@@ -403,21 +482,39 @@ fun MetadataPanel(
                     )
                 } else {
                     tags.forEach { (key, value) ->
+                        val isLyrics = key.equals("LYRICS", ignoreCase = true)
+                        var expanded by remember(result, key) { mutableStateOf(false) }
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .then(if (isLyrics) Modifier.clickable { expanded = !expanded } else Modifier)
                                 .padding(vertical = 2.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            Text(
-                                text = key.uppercase(Locale.US),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = dynTheme.secondaryAccent
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = key.uppercase(Locale.US),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = dynTheme.secondaryAccent
+                                )
+                                if (isLyrics) {
+                                    Text(
+                                        text = if (expanded) "Collapse" else "Show all",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = dynTheme.accent
+                                    )
+                                }
+                            }
                             Text(
                                 text = value,
                                 style = MaterialTheme.typography.bodySmall,
-                                color = QAudioColors.TextPrimary
+                                color = QAudioColors.TextPrimary,
+                                maxLines = if (isLyrics && !expanded) 4 else Int.MAX_VALUE,
+                                overflow = if (isLyrics && !expanded) TextOverflow.Ellipsis else TextOverflow.Clip
                             )
                         }
                     }

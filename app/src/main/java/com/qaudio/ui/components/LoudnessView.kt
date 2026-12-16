@@ -39,10 +39,13 @@ import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
+import kotlin.math.roundToInt
 
 @Composable
 fun LoudnessView(
     result: NativeAnalysisResult,
+    playbackProgress: Float = 0f,
+    isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
@@ -54,11 +57,27 @@ fun LoudnessView(
     }
     val tpColor = if (result.truePeakDbtp > 0.0f) QAudioColors.StatusDanger else QAudioColors.LabTeal
 
+    val hasLive = (isPlaying || playbackProgress > 0.001f) && result.momentaryLufsTimeline.isNotEmpty()
+    val liveIdx = if (hasLive) {
+        (playbackProgress.coerceIn(0f, 1f) * (result.momentaryLufsTimeline.size - 1)).roundToInt()
+            .coerceIn(0, result.momentaryLufsTimeline.lastIndex)
+    } else 0
+    val liveMomentaryLufs = if (hasLive) result.momentaryLufsTimeline[liveIdx] else result.integratedLufs
+    val liveBlockPeak = if (hasLive && result.blockPeakDbfsTimeline.isNotEmpty()) {
+        result.blockPeakDbfsTimeline.getOrElse(liveIdx) { result.samplePeakDbfs }
+    } else result.samplePeakDbfs
+
     val targetNorm = ((result.integratedLufs + 40f) / 40f).coerceIn(0f, 1f)
     val animNorm by animateFloatAsState(
         targetValue = targetNorm,
         animationSpec = tween(durationMillis = 650, easing = FastOutSlowInEasing),
         label = "lufsNorm"
+    )
+    val liveNorm = ((liveMomentaryLufs + 40f) / 40f).coerceIn(0f, 1f)
+    val animLiveNorm by animateFloatAsState(
+        targetValue = liveNorm,
+        animationSpec = tween(durationMillis = 90, easing = FastOutSlowInEasing),
+        label = "liveLufsNorm"
     )
 
     val rootMod = if (isFullScreen) {
@@ -160,10 +179,22 @@ fun LoudnessView(
                         else -> dynTheme.accent
                     }
                     drawRect(
-                        color = barColor,
+                        color = barColor.copy(alpha = if (hasLive) 0.42f else 1f),
                         topLeft = Offset.Zero,
                         size = Size(size.width * animNorm, size.height)
                     )
+                    if (hasLive) {
+                        val liveColor = when {
+                            liveMomentaryLufs > -9f -> QAudioColors.StatusDanger
+                            liveMomentaryLufs > -13f -> QAudioColors.StatusWarning
+                            else -> dynTheme.accent
+                        }
+                        drawRect(
+                            color = liveColor,
+                            topLeft = Offset(0f, 3f),
+                            size = Size(size.width * animLiveNorm, (size.height - 6f).coerceAtLeast(4f))
+                        )
+                    }
                     // -14 LUFS streaming reference marker
                     val refX = size.width * ((-14f + 40f) / 40f)
                     drawLine(
@@ -179,6 +210,27 @@ fun LoudnessView(
                     Text("-40 LUFS", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
                     Text("-14 Ref", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
                     Text("0 LUFS", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
+                }
+                if (hasLive) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = String.format(Locale.US, "LIVE Momentary: %.1f LUFS", liveMomentaryLufs),
+                            style = MonoReadoutStyle,
+                            fontSize = 12.sp,
+                            color = dynTheme.accent
+                        )
+                        Text(
+                            text = String.format(Locale.US, "Block Peak: %+.1f dBFS", liveBlockPeak),
+                            style = MonoReadoutStyle,
+                            fontSize = 11.sp,
+                            color = QAudioColors.TextSecondary
+                        )
+                    }
                 }
             }
         }

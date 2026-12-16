@@ -251,6 +251,8 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     }
 
     std::set<std::string> seenPairs;
+    int lyricsTagIdx = -1;
+    bool lyricsIsSynced = false;
     auto appendDictTags = [&](const AVDictionary* dict) {
         if (!dict) return;
         AVDictionaryEntry* entry = nullptr;
@@ -262,6 +264,39 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
             std::string lowerKey = key;
             std::transform(lowerKey.begin(), lowerKey.end(), lowerKey.begin(),
                 [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+
+            const bool isLyricsKey = (
+                lowerKey == "lyrics" ||
+                lowerKey == "unsyncedlyrics" ||
+                lowerKey == "unsynced lyrics" ||
+                lowerKey == "unsynced_lyrics" ||
+                lowerKey == "uslt" ||
+                lowerKey == "sylt" ||
+                lowerKey == "©lyr" ||
+                lowerKey.rfind("lyrics-", 0) == 0 ||
+                lowerKey.rfind("unsyncedlyrics", 0) == 0 ||
+                lowerKey.rfind("uslt", 0) == 0
+            );
+
+            if (isLyricsKey) {
+                key = "LYRICS";
+                lowerKey = "lyrics";
+                if (val.size() > 8192) {
+                    val = val.substr(0, 8189) + "...";
+                }
+                const bool hasTimestamps = (val.find("[0") != std::string::npos);
+                if (lyricsTagIdx >= 0) {
+                    if (hasTimestamps && !lyricsIsSynced) {
+                        out.metadata.metadataTags[lyricsTagIdx].second = std::move(val);
+                        lyricsIsSynced = true;
+                    }
+                    continue;
+                }
+                lyricsTagIdx = static_cast<int>(out.metadata.metadataTags.size());
+                lyricsIsSynced = hasTimestamps;
+                out.metadata.metadataTags.emplace_back(std::move(key), std::move(val));
+                continue;
+            }
 
             if (lowerKey == "metadata_block_picture" || lowerKey == "apic" || lowerKey == "cover") {
                 val = "[Embedded Image]";
@@ -307,6 +342,16 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     std::vector<float> frameLeft;
     std::vector<float> frameRight;
     uint64_t totalSamples = 0;
+    constexpr int kBitSlices = 120;
+    const uint64_t expectedTotalSamples = std::max<uint64_t>(
+        1,
+        (out.metadata.durationSeconds > 0.0 && codecCtx->sample_rate > 0)
+            ? static_cast<uint64_t>(out.metadata.durationSeconds * codecCtx->sample_rate)
+            : static_cast<uint64_t>(codecCtx->sample_rate) * 240ULL
+    );
+    std::vector<uint64_t> sliceSampleCount(kBitSlices, 0);
+    std::vector<uint64_t> sliceOnesCount(kBitSlices * 32, 0);
+    const int cBits = out.metadata.containerBits;
 
     while (av_read_frame(fmtCtx, pkt) >= 0) {
         if (pkt->stream_index == streamIdx) {
@@ -332,10 +377,25 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
                             }
                             frameMono[i] = mono / static_cast<float>(chCount);
                         }
+                        int32_t rawS = readSampleAsRawInt(frame, targetCh, i, cBits);
                         if (out.rawIntSamples.size() < 500000) {
-                            out.rawIntSamples.push_back(
-                                readSampleAsRawInt(frame, targetCh, i, out.metadata.containerBits)
-                            );
+                            out.rawIntSamples.push_back(rawS);
+                        }
+                        // Stride 8x into time-indexed PCM bit slices for ultra-fast live Bit-Activity meter
+                        uint64_t absIdx = totalSamples + static_cast<uint64_t>(i);
+                        if ((absIdx & 7ULL) == 0ULL) {
+                            int slice = static_cast<int>(std::min<uint64_t>(
+                                kBitSlices - 1,
+                                (absIdx * kBitSlices) / expectedTotalSamples
+                            ));
+                            sliceSampleCount[slice]++;
+                            uint32_t u = static_cast<uint32_t>(rawS);
+                            size_t rowBase = static_cast<size_t>(slice) * 32;
+                            for (int b = 0; b < cBits; ++b) {
+                                if ((u >> b) & 1U) {
+                                    sliceOnesCount[rowBase + b]++;
+                                }
+                            }
                         }
                     }
                     totalSamples += static_cast<uint64_t>(frame->nb_samples);
@@ -368,6 +428,17 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     out.spectrogram = fft.finishStream();
     out.loudness = loudnessAnalyzer.finish();
     out.stereo = stereoAnalyzer.finish();
+
+    out.liveBitActivitySlices.assign(kBitSlices * 32, 0.0f);
+    for (int s = 0; s < kBitSlices; ++s) {
+        uint64_t cnt = sliceSampleCount[s];
+        if (cnt == 0) continue;
+        size_t rowBase = static_cast<size_t>(s) * 32;
+        for (int b = 0; b < cBits; ++b) {
+            double p1 = static_cast<double>(sliceOnesCount[rowBase + b]) / static_cast<double>(cnt);
+            out.liveBitActivitySlices[rowBase + b] = static_cast<float>(2.0 * std::min(p1, 1.0 - p1));
+        }
+    }
     return out;
 }
 

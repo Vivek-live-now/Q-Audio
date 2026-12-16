@@ -32,27 +32,80 @@ import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 @Composable
 fun StereoView(
     result: NativeAnalysisResult,
+    playbackProgress: Float = 0f,
+    isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
+    val pts = result.vectorscopePoints
+    val totalPts = pts.size / 2
+    val isLive = (isPlaying || playbackProgress > 0.001f) && totalPts >= 4
+
+    var liveCorr = result.stereoCorrelation
+    var liveMsDb = result.midSideRatioDb
+    var liveBalDb = result.stereoBalanceDb
+    var activeStart = 0
+    var activeEnd = -1
+
+    if (isLive) {
+        val endIdx = (playbackProgress.coerceIn(0f, 1f) * (totalPts - 1)).roundToInt().coerceIn(0, totalPts - 1)
+        val winSize = (totalPts / 32).coerceIn(28, 76)
+        val startIdx = (endIdx - winSize + 1).coerceAtLeast(0)
+        activeStart = startIdx
+        activeEnd = endIdx
+
+        var sumLL = 0.0
+        var sumRR = 0.0
+        var sumLR = 0.0
+        var sumMid = 0.0
+        var sumSide = 0.0
+        val invSqrt2 = 0.7071067811865475
+        for (p in startIdx..endIdx) {
+            val mid = pts[p * 2].toDouble()
+            val side = pts[p * 2 + 1].toDouble()
+            val l = (mid + side) * invSqrt2
+            val r = (mid - side) * invSqrt2
+            sumLL += l * l
+            sumRR += r * r
+            sumLR += l * r
+            sumMid += mid * mid
+            sumSide += side * side
+        }
+        val denom = sqrt(sumLL * sumRR)
+        if (denom > 1e-8) {
+            liveCorr = (sumLR / denom).toFloat().coerceIn(-1f, 1f)
+        }
+        if (sumSide > 1e-8 && sumMid > 1e-8) {
+            liveMsDb = (10.0 * log10(sumMid / sumSide)).toFloat()
+        }
+        if (sumLL > 1e-8 && sumRR > 1e-8) {
+            liveBalDb = (10.0 * log10(sumRR / sumLL)).toFloat()
+        }
+    }
+
     val statusColor = when {
         result.isFakeStereo || result.isPhaseInverted -> QAudioColors.StatusDanger
-        result.stereoCorrelation < 0.25f -> QAudioColors.StatusWarning
+        liveCorr < 0.25f -> QAudioColors.StatusWarning
         else -> QAudioColors.LabTeal
     }
     val animCorrNorm by animateFloatAsState(
-        targetValue = ((result.stereoCorrelation + 1f) * 0.5f).coerceIn(0f, 1f),
-        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
+        targetValue = ((liveCorr + 1f) * 0.5f).coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = if (isLive) 90 else 600, easing = FastOutSlowInEasing),
         label = "corrNorm"
     )
 
@@ -148,24 +201,56 @@ fun StereoView(
                     drawLine(QAudioColors.GridLine.copy(alpha = 0.5f), Offset(cx - diag, cy - diag), Offset(cx + diag, cy + diag), strokeWidth = 1f)
                     drawLine(QAudioColors.GridLine.copy(alpha = 0.5f), Offset(cx - diag, cy + diag), Offset(cx + diag, cy - diag), strokeWidth = 1f)
 
-                    val pts = result.vectorscopePoints
                     if (pts.size >= 2) {
-                        val offsets = ArrayList<Offset>(pts.size / 2)
-                        var i = 0
-                        while (i + 1 < pts.size) {
-                            val mid = pts[i]
-                            val side = pts[i + 1]
-                            val x = cx + side * r
-                            val y = cy - mid * r
-                            offsets.add(Offset(x, y))
-                            i += 2
+                        val offsets = ArrayList<Offset>(totalPts)
+                        for (p in 0 until totalPts) {
+                            val mid = pts[p * 2]
+                            val side = pts[p * 2 + 1]
+                            offsets.add(Offset(cx + side * r, cy - mid * r))
                         }
-                        drawPoints(
-                            points = offsets,
-                            pointMode = PointMode.Points,
-                            color = dynTheme.accent.copy(alpha = 0.78f),
-                            strokeWidth = 3f
-                        )
+                        if (isLive && activeEnd >= activeStart) {
+                            drawPoints(
+                                points = offsets,
+                                pointMode = PointMode.Points,
+                                color = dynTheme.accent.copy(alpha = 0.14f),
+                                strokeWidth = 2.4f
+                            )
+                            val activeSlice = offsets.subList(activeStart, activeEnd + 1)
+                            val count = activeSlice.size
+                            val split1 = (count * 0.45f).toInt().coerceIn(0, count)
+                            val split2 = (count * 0.80f).toInt().coerceIn(split1, count)
+                            if (split1 > 0) {
+                                drawPoints(
+                                    points = activeSlice.subList(0, split1),
+                                    pointMode = PointMode.Points,
+                                    color = dynTheme.accent.copy(alpha = 0.42f),
+                                    strokeWidth = 3.2f
+                                )
+                            }
+                            if (split2 > split1) {
+                                drawPoints(
+                                    points = activeSlice.subList(split1, split2),
+                                    pointMode = PointMode.Points,
+                                    color = dynTheme.accent.copy(alpha = 0.85f),
+                                    strokeWidth = 4.0f
+                                )
+                            }
+                            if (count > split2) {
+                                drawPoints(
+                                    points = activeSlice.subList(split2, count),
+                                    pointMode = PointMode.Points,
+                                    color = Color.White.copy(alpha = 0.96f),
+                                    strokeWidth = 4.6f
+                                )
+                            }
+                        } else {
+                            drawPoints(
+                                points = offsets,
+                                pointMode = PointMode.Points,
+                                color = dynTheme.accent.copy(alpha = 0.78f),
+                                strokeWidth = 3f
+                            )
+                        }
                     }
                 }
 
@@ -197,9 +282,14 @@ fun StereoView(
                 ) {
                     Text("-1.0 (Out)", style = MaterialTheme.typography.labelSmall, color = QAudioColors.StatusDanger)
                     Text(
-                        text = String.format(Locale.US, "Corr %+.3f", result.stereoCorrelation),
+                        text = String.format(
+                            Locale.US,
+                            "%sCorr %+.3f",
+                            if (isLive) "LIVE " else "",
+                            liveCorr
+                        ),
                         style = MonoReadoutStyle,
-                        color = statusColor
+                        color = if (isLive) Color.White else statusColor
                     )
                     Text("+1.0 (Mono)", style = MaterialTheme.typography.labelSmall, color = QAudioColors.LabTeal)
                 }
@@ -214,8 +304,16 @@ fun StereoView(
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 StereoMetaRow("Min Block Correlation", String.format(Locale.US, "%+.3f", result.minStereoCorrelation), "correlation")
-                StereoMetaRow("Mid / Side Ratio", String.format(Locale.US, "%+.1f dB", result.midSideRatioDb), "ms_ratio")
-                StereoMetaRow("L / R Balance", String.format(Locale.US, "%+.2f dB", result.stereoBalanceDb), "ms_ratio")
+                StereoMetaRow(
+                    if (isLive) "Live M/S Ratio" else "Mid / Side Ratio",
+                    String.format(Locale.US, "%+.1f dB", liveMsDb),
+                    "ms_ratio"
+                )
+                StereoMetaRow(
+                    if (isLive) "Live L/R Balance" else "L / R Balance",
+                    String.format(Locale.US, "%+.2f dB", liveBalDb),
+                    "ms_ratio"
+                )
             }
         }
     }

@@ -38,7 +38,9 @@ private:
     size_t curSubSamples_ = 0;
     double curSubEnergyL_ = 0.0;
     double curSubEnergyR_ = 0.0;
+    float curSubPeak_ = 0.0f;
     std::vector<double> subEnergies_;
+    std::vector<float> subPeaks_;
 
     // 3 s blocks for Dynamic Range (DR) score
     size_t drBlockSamples_ = 144000;
