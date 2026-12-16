@@ -32,11 +32,14 @@ public:
     ) const;
 
     // Performs sample-aligned streaming Null Test (A - B) across two open POSIX fds.
+    // channelMode: 0 = Mix (L+R), 1 = Ch 1 (Left), 2 = Ch 2 (Right)
     NullTestReport compareFds(
         int fdA,
         int fdB,
         int32_t fftSize,
-        WindowType windowType
+        WindowType windowType,
+        int32_t channelMode = 0,
+        const std::string& diffFloatPath = ""
     ) const;
 };
 

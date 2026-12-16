@@ -68,7 +68,8 @@ fun BitDepthView(
             Text(
                 text = "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)",
                 style = MaterialTheme.typography.titleSmall,
-                color = QAudioColors.TextPrimary
+                color = QAudioColors.TextPrimary,
+                modifier = Modifier.glossaryTrigger("true_bits")
             )
             Spacer(modifier = Modifier.height(12.dp))
 

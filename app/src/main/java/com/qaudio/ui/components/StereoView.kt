@@ -177,7 +177,12 @@ fun StereoView(
                     )
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glossaryTrigger("correlation"),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     Text("-1.0 (Out)", style = MaterialTheme.typography.labelSmall, color = QAudioColors.StatusDanger)
                     Text(
                         text = String.format(Locale.US, "Corr %+.3f", result.stereoCorrelation),
@@ -196,17 +201,22 @@ fun StereoView(
             colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                StereoMetaRow("Min Block Correlation", String.format(Locale.US, "%+.3f", result.minStereoCorrelation))
-                StereoMetaRow("Mid / Side Ratio", String.format(Locale.US, "%+.1f dB", result.midSideRatioDb))
-                StereoMetaRow("L / R Balance", String.format(Locale.US, "%+.2f dB", result.stereoBalanceDb))
+                StereoMetaRow("Min Block Correlation", String.format(Locale.US, "%+.3f", result.minStereoCorrelation), "correlation")
+                StereoMetaRow("Mid / Side Ratio", String.format(Locale.US, "%+.1f dB", result.midSideRatioDb), "ms_ratio")
+                StereoMetaRow("L / R Balance", String.format(Locale.US, "%+.2f dB", result.stereoBalanceDb), "ms_ratio")
             }
         }
     }
 }
 
 @Composable
-private fun StereoMetaRow(label: String, value: String) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+private fun StereoMetaRow(label: String, value: String, glossaryKey: String? = null) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (glossaryKey != null) Modifier.glossaryTrigger(glossaryKey) else Modifier),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = QAudioColors.TextSecondary)
         Text(value, style = MonoReadoutStyle, color = QAudioColors.TextPrimary)
     }

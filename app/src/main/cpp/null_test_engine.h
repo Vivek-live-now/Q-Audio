@@ -3,6 +3,8 @@
 #include "dsp_types.h"
 #include "fft_engine.h"
 #include <cstdint>
+#include <cstdio>
+#include <string>
 #include <vector>
 
 namespace qaudio {
@@ -40,12 +42,16 @@ public:
 // Streaming Null Test accumulator for large tracks decoded frame-by-frame.
 class NullTestSession {
 public:
+    NullTestSession() = default;
+    ~NullTestSession();
+
     void begin(
         int32_t sampleRate,
         double estimatedOverlapSeconds,
         int32_t fftSize,
         WindowType windowType,
-        const AlignmentResult& alignment
+        const AlignmentResult& alignment,
+        const std::string& diffFloatPath = ""
     );
 
     void pushAlignedSamples(const float* a, const float* b, size_t count);
@@ -78,6 +84,7 @@ private:
     };
     std::vector<TimelineBucket> timeline_;
     std::vector<float> diffScratch_;
+    std::FILE* diffFile_ = nullptr;
 };
 
 } // namespace qaudio

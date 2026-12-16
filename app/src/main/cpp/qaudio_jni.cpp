@@ -160,14 +160,27 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_compareFds(
     jint fdA,
     jint fdB,
     jint fftSize,
-    jint windowType
+    jint windowType,
+    jint channelMode,
+    jstring diffFloatPath
 ) {
     qaudio::WindowType win = (windowType == 1)
         ? qaudio::WindowType::BLACKMAN_HARRIS
         : qaudio::WindowType::HANN;
 
+    std::string diffPathStr;
+    if (diffFloatPath != nullptr) {
+        const char* chars = env->GetStringUTFChars(diffFloatPath, nullptr);
+        if (chars != nullptr) {
+            diffPathStr = chars;
+            env->ReleaseStringUTFChars(diffFloatPath, chars);
+        }
+    }
+
     qaudio::FfmpegDecoder decoder;
-    qaudio::NullTestReport r = decoder.compareFds(fdA, fdB, fftSize, win);
+    qaudio::NullTestReport r = decoder.compareFds(
+        fdA, fdB, fftSize, win, channelMode, diffPathStr
+    );
 
     jclass resultCls = env->FindClass("com/qaudio/nativebridge/NativeNullTestResult");
     jmethodID ctor = env->GetMethodID(

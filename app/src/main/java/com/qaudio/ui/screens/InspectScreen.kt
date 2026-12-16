@@ -43,8 +43,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
@@ -95,7 +97,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.qaudio.ui.InspectUiState
 import com.qaudio.ui.InspectViewModel
+import com.qaudio.ui.components.BatchScanDialog
 import com.qaudio.ui.components.BitDepthView
+import com.qaudio.ui.components.ForensicGlossarySheet
+import com.qaudio.ui.components.LocalGlossaryOpener
 import com.qaudio.ui.components.LoudnessView
 import com.qaudio.ui.components.MetadataPanel
 import com.qaudio.ui.components.NullTestDialog
@@ -119,6 +124,10 @@ fun InspectScreen(viewModel: InspectViewModel) {
     val isPlaying by viewModel.isPlaying.collectAsState()
     val playbackProgress by viewModel.playbackProgress.collectAsState()
     val nullTestState by viewModel.nullTestState.collectAsState()
+    val batchScanState by viewModel.batchScanState.collectAsState()
+    val diffIsPlaying by viewModel.diffIsPlaying.collectAsState()
+    val diffProgress by viewModel.diffProgress.collectAsState()
+    val diffBoostDb by viewModel.diffBoostDb.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -133,6 +142,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
     var selectedTab by remember { mutableIntStateOf(0) }
     var showLabSheet by remember { mutableStateOf(false) }
     var isFullScreen by remember { mutableStateOf(false) }
+    var activeGlossaryKey by remember { mutableStateOf<String?>(null) }
 
     BackHandler(enabled = isFullScreen) {
         isFullScreen = false
@@ -151,6 +161,14 @@ fun InspectScreen(viewModel: InspectViewModel) {
     ) { uri ->
         if (uri != null) {
             viewModel.runNullTest(context, uri)
+        }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            viewModel.scanFolderTree(context, treeUri)
         }
     }
 
@@ -177,7 +195,10 @@ fun InspectScreen(viewModel: InspectViewModel) {
         blurredBackdrop = targetTheme.blurredBackdrop
     )
 
-    CompositionLocalProvider(LocalDynamicLabTheme provides animatedTheme) {
+    CompositionLocalProvider(
+        LocalDynamicLabTheme provides animatedTheme,
+        LocalGlossaryOpener provides { key -> activeGlossaryKey = key }
+    ) {
     if (isFullScreen && uiState is InspectUiState.Success) {
         val success = uiState as InspectUiState.Success
         Box(
@@ -366,6 +387,20 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     tint = QAudioColors.TextPrimary
                                 )
                             }
+                        }
+                        IconButton(onClick = { folderPicker.launch(null) }) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = "Audit Folder",
+                                tint = animatedTheme.secondaryAccent
+                            )
+                        }
+                        IconButton(onClick = { activeGlossaryKey = "cutoff" }) {
+                            Icon(
+                                imageVector = Icons.Default.HelpOutline,
+                                contentDescription = "Forensic Glossary",
+                                tint = QAudioColors.TextSecondary
+                            )
                         }
                         IconButton(onClick = { showLabSheet = true }) {
                             Icon(
@@ -724,8 +759,32 @@ fun InspectScreen(viewModel: InspectViewModel) {
         state = nullTestState,
         dbFloor = settings.dbFloor,
         palette = settings.palette,
+        diffIsPlaying = diffIsPlaying,
+        diffProgress = diffProgress,
+        diffBoostDb = diffBoostDb,
+        onToggleDiffPlay = { viewModel.toggleDiffPlayPause() },
+        onSeekDiffFraction = { viewModel.seekDiffFraction(it) },
+        onSetDiffBoostDb = { viewModel.setDiffBoostDb(it) },
+        onSwitchChannelMode = { mode -> viewModel.switchNullChannelMode(context, mode) },
         onPickAnotherFile = { nullTestPicker.launch(arrayOf("audio/*", "*/*")) },
         onDismiss = { viewModel.clearNullTest() }
+    )
+
+    BatchScanDialog(
+        state = batchScanState,
+        onPickFolder = { folderPicker.launch(null) },
+        onOpenTrack = { item, allItems ->
+            viewModel.openBatchItem(context, item.uri, allItems)
+        },
+        onDismiss = { viewModel.clearBatchScan() }
+    )
+
+    ForensicGlossarySheet(
+        activeKey = activeGlossaryKey,
+        analysisResult = (uiState as? InspectUiState.Success)?.result,
+        nullTestResult = (nullTestState as? com.qaudio.ui.NullTestUiState.Success)?.result,
+        onSelectKey = { activeGlossaryKey = it },
+        onDismiss = { activeGlossaryKey = null }
     )
     }
 }

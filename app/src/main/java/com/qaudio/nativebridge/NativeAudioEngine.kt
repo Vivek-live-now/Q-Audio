@@ -174,6 +174,8 @@ object NativeAudioEngine {
         fdA: Int,
         fdB: Int,
         fftSize: Int,
-        windowType: Int
+        windowType: Int,
+        channelMode: Int = 0,
+        diffFloatPath: String = ""
     ): NativeNullTestResult
 }

@@ -283,13 +283,28 @@ AlignmentResult NullTestEngine::findBestAlignment(
     return best;
 }
 
+NullTestSession::~NullTestSession() {
+    if (diffFile_) {
+        std::fclose(diffFile_);
+        diffFile_ = nullptr;
+    }
+}
+
 void NullTestSession::begin(
     int32_t sampleRate,
     double estimatedOverlapSeconds,
     int32_t fftSize,
     WindowType windowType,
-    const AlignmentResult& alignment
+    const AlignmentResult& alignment,
+    const std::string& diffFloatPath
 ) {
+    if (diffFile_) {
+        std::fclose(diffFile_);
+        diffFile_ = nullptr;
+    }
+    if (!diffFloatPath.empty()) {
+        diffFile_ = std::fopen(diffFloatPath.c_str(), "wb");
+    }
     sampleRate_ = std::max(8000, sampleRate);
     alignment_ = alignment;
     fft_ = FftEngine(fftSize, windowType);
@@ -382,10 +397,17 @@ void NullTestSession::pushAlignedSamples(const float* a, const float* b, size_t 
         }
     }
 
+    if (diffFile_) {
+        std::fwrite(diffScratch_.data(), sizeof(float), count, diffFile_);
+    }
     fft_.pushStreamSamples(diffScratch_.data(), count);
 }
 
 NullTestReport NullTestSession::finish() {
+    if (diffFile_) {
+        std::fclose(diffFile_);
+        diffFile_ = nullptr;
+    }
     NullTestReport out;
     out.targetSampleRate = sampleRate_;
     out.offsetSamples = alignment_.lagSamples;

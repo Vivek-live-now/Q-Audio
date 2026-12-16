@@ -91,7 +91,7 @@ fun LoudnessView(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column {
+                    Column(modifier = Modifier.glossaryTrigger("lufs")) {
                         Text("INTEGRATED", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
                         Text(
                             text = String.format(Locale.US, "%.1f LUFS", result.integratedLufs),
@@ -100,7 +100,7 @@ fun LoudnessView(
                             color = dynTheme.accent
                         )
                     }
-                    Column {
+                    Column(modifier = Modifier.glossaryTrigger("true_peak")) {
                         Text("TRUE PEAK", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
                         Text(
                             text = String.format(Locale.US, "%+.2f dBTP", result.truePeakDbtp),
@@ -113,6 +113,7 @@ fun LoudnessView(
                         modifier = Modifier
                             .clip(RoundedCornerShape(12.dp))
                             .background(drColor.copy(alpha = 0.18f))
+                            .glossaryTrigger("dr_score")
                             .padding(horizontal = 14.dp, vertical = 8.dp)
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -174,15 +175,16 @@ fun LoudnessView(
             colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LoudnessRow("Max Short-Term (3s)", String.format(Locale.US, "%.1f LUFS", result.maxShortTermLufs))
-                LoudnessRow("Loudness Range (LRA)", String.format(Locale.US, "%.1f LU", result.loudnessRangeLu))
-                LoudnessRow("Sample Peak", String.format(Locale.US, "%.2f dBFS", result.samplePeakDbfs))
-                LoudnessRow("Average RMS", String.format(Locale.US, "%.2f dBFS", result.rmsDbfs))
-                LoudnessRow("Crest Factor", String.format(Locale.US, "%.1f dB", result.crestFactorDb))
+                LoudnessRow("Max Short-Term (3s)", String.format(Locale.US, "%.1f LUFS", result.maxShortTermLufs), glossaryKey = "lufs")
+                LoudnessRow("Loudness Range (LRA)", String.format(Locale.US, "%.1f LU", result.loudnessRangeLu), glossaryKey = "lra")
+                LoudnessRow("Sample Peak", String.format(Locale.US, "%.2f dBFS", result.samplePeakDbfs), glossaryKey = "true_peak")
+                LoudnessRow("Average RMS", String.format(Locale.US, "%.2f dBFS", result.rmsDbfs), glossaryKey = "lufs")
+                LoudnessRow("Crest Factor", String.format(Locale.US, "%.1f dB", result.crestFactorDb), glossaryKey = "dr_score")
                 LoudnessRow(
                     label = "Clipped Samples",
                     value = "${result.clippedSamples}",
-                    valueColor = if (result.clippedSamples > 0) QAudioColors.StatusDanger else QAudioColors.LabTeal
+                    valueColor = if (result.clippedSamples > 0) QAudioColors.StatusDanger else QAudioColors.LabTeal,
+                    glossaryKey = "clipped_samples"
                 )
 
                 HorizontalDivider(
@@ -236,9 +238,15 @@ private fun formatChannelStat(peak: Float, rms: Float, dr: Int, clips: Int): Str
 private fun LoudnessRow(
     label: String,
     value: String,
-    valueColor: Color = QAudioColors.TextPrimary
+    valueColor: Color = QAudioColors.TextPrimary,
+    glossaryKey: String? = null
 ) {
-    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (glossaryKey != null) Modifier.glossaryTrigger(glossaryKey) else Modifier),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = QAudioColors.TextSecondary)
         Text(value, style = MonoReadoutStyle, color = valueColor)
     }

@@ -426,8 +426,11 @@ public:
         return true;
     }
 
-    bool initResampler(int32_t targetSampleRate) {
-        AVChannelLayout outLayout = AV_CHANNEL_LAYOUT_MONO;
+    bool initResampler(int32_t targetSampleRate, int32_t channelMode) {
+        channelMode_ = std::clamp(channelMode, 0, 2);
+        AVChannelLayout outLayout = (channelMode_ == 0)
+            ? AVChannelLayout(AV_CHANNEL_LAYOUT_MONO)
+            : AVChannelLayout(AV_CHANNEL_LAYOUT_STEREO);
         if (swr_alloc_set_opts2(
                 &swrCtx_,
                 &outLayout, AV_SAMPLE_FMT_FLT, targetSampleRate,
@@ -438,14 +441,16 @@ public:
         return true;
     }
 
-    // Appends decoded & resampled mono float samples into `out`. Returns false at clean EOF.
+    // Appends decoded & resampled float samples into `out`. Returns false at clean EOF.
     bool readMoreSamples(std::vector<float>& out, size_t minWanted) {
         if (eof_) return false;
         const size_t initialSize = out.size();
+        const int outChannels = (channelMode_ == 0) ? 1 : 2;
+        const int targetCh = (channelMode_ == 2) ? 1 : 0;
 
         auto convertFrame = [&](AVFrame* f) {
             int maxOut = std::max(64, swr_get_out_samples(swrCtx_, f ? f->nb_samples : 0));
-            scratch_.resize(static_cast<size_t>(maxOut));
+            scratch_.resize(static_cast<size_t>(maxOut) * static_cast<size_t>(outChannels));
             uint8_t* outPtr[1] = { reinterpret_cast<uint8_t*>(scratch_.data()) };
             int got = swr_convert(
                 swrCtx_, outPtr, maxOut,
@@ -453,7 +458,14 @@ public:
                 f ? f->nb_samples : 0
             );
             if (got > 0) {
-                out.insert(out.end(), scratch_.data(), scratch_.data() + got);
+                if (outChannels == 1) {
+                    out.insert(out.end(), scratch_.data(), scratch_.data() + got);
+                } else {
+                    out.reserve(out.size() + static_cast<size_t>(got));
+                    for (int i = 0; i < got; ++i) {
+                        out.push_back(scratch_[i * 2 + targetCh]);
+                    }
+                }
             }
         };
 
@@ -516,6 +528,7 @@ private:
     AVPacket* pkt_ = nullptr;
     AVFrame* frame_ = nullptr;
     int streamIdx_ = -1;
+    int32_t channelMode_ = 0;
     int32_t sampleRate_ = 0;
     double durationSec_ = 0.0;
     bool flushingDecoder_ = false;
@@ -529,7 +542,9 @@ NullTestReport FfmpegDecoder::compareFds(
     int fdA,
     int fdB,
     int32_t fftSize,
-    WindowType windowType
+    WindowType windowType,
+    int32_t channelMode,
+    const std::string& diffFloatPath
 ) const {
     NullTestReport report;
 
@@ -555,7 +570,7 @@ NullTestReport FfmpegDecoder::compareFds(
         if (targetSr <= 0) targetSr = 44100;
         estDur = std::min(streamA.durationSeconds(), streamB.durationSeconds());
 
-        if (!streamA.initResampler(targetSr) || !streamB.initResampler(targetSr)) {
+        if (!streamA.initResampler(targetSr, channelMode) || !streamB.initResampler(targetSr, channelMode)) {
             report.error = "Failed to initialize audio resampler.";
             return report;
         }
@@ -583,7 +598,7 @@ NullTestReport FfmpegDecoder::compareFds(
             report.error = "Failed to reopen audio streams for difference pass.";
             return report;
         }
-        if (!streamA.initResampler(targetSr) || !streamB.initResampler(targetSr)) {
+        if (!streamA.initResampler(targetSr, channelMode) || !streamB.initResampler(targetSr, channelMode)) {
             report.error = "Failed to initialize resampler for difference pass.";
             return report;
         }
@@ -594,7 +609,7 @@ NullTestReport FfmpegDecoder::compareFds(
         const double overlapEst = std::max(0.0, estDur - offsetSec);
 
         NullTestSession session;
-        session.begin(targetSr, overlapEst, fftSize, windowType, align);
+        session.begin(targetSr, overlapEst, fftSize, windowType, align, diffFloatPath);
 
         std::vector<float> bufA;
         std::vector<float> bufB;

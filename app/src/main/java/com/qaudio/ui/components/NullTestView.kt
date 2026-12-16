@@ -22,11 +22,14 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -34,10 +37,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,6 +76,13 @@ fun NullTestDialog(
     state: NullTestUiState,
     dbFloor: Float,
     palette: SpectrogramPalette,
+    diffIsPlaying: Boolean = false,
+    diffProgress: Float = 0f,
+    diffBoostDb: Float = 20f,
+    onToggleDiffPlay: () -> Unit = {},
+    onSeekDiffFraction: (Float) -> Unit = {},
+    onSetDiffBoostDb: (Float) -> Unit = {},
+    onSwitchChannelMode: (Int) -> Unit = {},
     onPickAnotherFile: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -77,6 +90,7 @@ fun NullTestDialog(
 
     var graphTab by remember { mutableIntStateOf(0) } // 0 = Diff Spectro, 1 = Diff RTA, 2 = Timeline
     var diffFullScreen by remember { mutableIntStateOf(0) }
+    var activeGlossaryKey by remember { mutableStateOf<String?>(null) }
 
     Dialog(
         onDismissRequest = {
@@ -84,6 +98,7 @@ fun NullTestDialog(
         },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
+        CompositionLocalProvider(LocalGlossaryOpener provides { key -> activeGlossaryKey = key }) {
         BackHandler(enabled = true) {
             if (diffFullScreen == 1) {
                 diffFullScreen = 0
@@ -235,6 +250,8 @@ fun NullTestDialog(
                                     result = spectralResult,
                                     dbFloor = dbFloor,
                                     palette = palette,
+                                    playbackProgress = diffProgress,
+                                    onSeekFraction = onSeekDiffFraction,
                                     isFullScreen = true
                                 )
                                 1 -> SpectrumRtaView(
@@ -254,6 +271,26 @@ fun NullTestDialog(
                                 .padding(horizontal = 16.dp, vertical = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            // Stereo Null Channel Selector (Mix / Ch 1 Left / Ch 2 Right)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Channel:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = QAudioColors.TextSecondary
+                                )
+                                listOf(0 to "Mix", 1 to "Ch 1 (L)", 2 to "Ch 2 (R)").forEach { (mode, lbl) ->
+                                    FilterChip(
+                                        selected = state.channelMode == mode,
+                                        onClick = { onSwitchChannelMode(mode) },
+                                        label = { Text(lbl, fontSize = 11.sp) }
+                                    )
+                                }
+                            }
+
                             // Null Test Summary Card
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
@@ -300,12 +337,14 @@ fun NullTestDialog(
                                         NullMetricCell(
                                             "NULL DEPTH",
                                             String.format(Locale.US, "%.1f dB", r.nullDepthDb),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "null_depth"
                                         )
                                         NullMetricCell(
                                             "CORRELATION",
                                             String.format(Locale.US, "%.5f", r.correlation),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "null_depth"
                                         )
                                     }
                                     Row(modifier = Modifier.fillMaxWidth()) {
@@ -353,6 +392,60 @@ fun NullTestDialog(
                                 }
                             }
 
+                            // Audition Residual (A - B) Player
+                            Card(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(18.dp),
+                                colors = CardDefaults.cardColors(containerColor = QAudioColors.SurfaceContainer)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = onToggleDiffPlay) {
+                                                Icon(
+                                                    imageVector = if (diffIsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                                    contentDescription = "Audition Difference Audio",
+                                                    tint = QAudioColors.LabCyan
+                                                )
+                                            }
+                                            Column {
+                                                Text(
+                                                    text = "Audition Residual (A − B)",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = QAudioColors.TextPrimary
+                                                )
+                                                Text(
+                                                    text = "Boost +${diffBoostDb.toInt()} dB (limiter-protected)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = QAudioColors.TextSecondary
+                                                )
+                                            }
+                                        }
+                                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                            listOf(0f, 20f, 40f).forEach { db ->
+                                                FilterChip(
+                                                    selected = kotlin.math.abs(diffBoostDb - db) < 0.5f,
+                                                    onClick = { onSetDiffBoostDb(db) },
+                                                    label = { Text("+${db.toInt()}", fontSize = 10.sp) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Slider(
+                                        value = diffProgress,
+                                        onValueChange = onSeekDiffFraction,
+                                        valueRange = 0f..1f
+                                    )
+                                }
+                            }
+
                             // Side-by-side A vs B Quality Scorecard
                             if (state.resultA != null && state.resultB != null) {
                                 QualityScorecardCard(
@@ -383,6 +476,8 @@ fun NullTestDialog(
                                     result = spectralResult,
                                     dbFloor = dbFloor,
                                     palette = palette,
+                                    playbackProgress = diffProgress,
+                                    onSeekFraction = onSeekDiffFraction,
                                     isFullScreen = false
                                 )
                                 1 -> SpectrumRtaView(
@@ -398,6 +493,14 @@ fun NullTestDialog(
 
                 NullTestUiState.Idle -> Unit
             }
+        }
+        ForensicGlossarySheet(
+            activeKey = activeGlossaryKey,
+            analysisResult = (state as? NullTestUiState.Success)?.resultA,
+            nullTestResult = (state as? NullTestUiState.Success)?.result,
+            onSelectKey = { activeGlossaryKey = it },
+            onDismiss = { activeGlossaryKey = null }
+        )
         }
     }
 }
@@ -732,9 +835,14 @@ private fun DiffTimelineCard(
 private fun NullMetricCell(
     label: String,
     value: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    glossaryKey: String? = null
 ) {
-    Column(modifier = modifier.padding(end = 8.dp)) {
+    Column(
+        modifier = modifier
+            .padding(end = 8.dp)
+            .then(if (glossaryKey != null) Modifier.glossaryTrigger(glossaryKey) else Modifier)
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

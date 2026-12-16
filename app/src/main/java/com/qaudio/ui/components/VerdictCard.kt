@@ -236,19 +236,23 @@ fun VerdictCard(
             ) {
                 MetricCell(
                     label = "SAMPLE RATE",
-                    value = String.format(Locale.US, "%.1f kHz", result.sampleRate / 1000f)
+                    value = String.format(Locale.US, "%.1f kHz", result.sampleRate / 1000f),
+                    glossaryKey = "sample_rate"
                 )
                 MetricCell(
                     label = "TRUE BITS",
-                    value = "${result.effectiveBits}/${result.containerBits}-bit"
+                    value = "${result.effectiveBits}/${result.containerBits}-bit",
+                    glossaryKey = "true_bits"
                 )
                 MetricCell(
                     label = "CUTOFF",
-                    value = String.format(Locale.US, "%.1f kHz", result.detectedCutoffHz / 1000f)
+                    value = String.format(Locale.US, "%.1f kHz", result.detectedCutoffHz / 1000f),
+                    glossaryKey = "cutoff"
                 )
                 MetricCell(
                     label = "CODEC",
-                    value = result.codecName.uppercase(Locale.US)
+                    value = result.codecName.uppercase(Locale.US),
+                    glossaryKey = "cutoff"
                 )
             }
 
@@ -284,8 +288,10 @@ fun VerdictCard(
 }
 
 @Composable
-private fun MetricCell(label: String, value: String) {
-    Column {
+private fun MetricCell(label: String, value: String, glossaryKey: String? = null) {
+    Column(
+        modifier = if (glossaryKey != null) Modifier.glossaryTrigger(glossaryKey) else Modifier
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,

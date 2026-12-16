@@ -5,11 +5,13 @@ import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
+import android.provider.DocumentsContract
 import android.provider.OpenableColumns
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.qaudio.audio.DiffAudioPlayer
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeAudioEngine
 import com.qaudio.nativebridge.NativeNullTestResult
@@ -54,10 +56,33 @@ sealed interface NullTestUiState {
         val fileNameA: String,
         val fileNameB: String,
         val result: NativeNullTestResult,
+        val channelMode: Int = 0,
         val resultA: NativeAnalysisResult? = null,
         val resultB: NativeAnalysisResult? = null
     ) : NullTestUiState
     data class Error(val message: String) : NullTestUiState
+}
+
+data class BatchScanItem(
+    val uri: Uri,
+    val fileName: String,
+    val result: NativeAnalysisResult
+)
+
+sealed interface BatchScanUiState {
+    data object Idle : BatchScanUiState
+    data class Scanning(
+        val folderName: String,
+        val currentIndex: Int,
+        val totalCount: Int,
+        val currentFile: String,
+        val items: List<BatchScanItem>
+    ) : BatchScanUiState
+    data class Complete(
+        val folderName: String,
+        val items: List<BatchScanItem>
+    ) : BatchScanUiState
+    data class Error(val message: String) : BatchScanUiState
 }
 
 data class LabSettings(
@@ -92,14 +117,26 @@ class InspectViewModel : ViewModel() {
     private val _nullTestState = MutableStateFlow<NullTestUiState>(NullTestUiState.Idle)
     val nullTestState: StateFlow<NullTestUiState> = _nullTestState.asStateFlow()
 
+    private val _batchScanState = MutableStateFlow<BatchScanUiState>(BatchScanUiState.Idle)
+    val batchScanState: StateFlow<BatchScanUiState> = _batchScanState.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
+
+    private val diffPlayer = DiffAudioPlayer(viewModelScope)
+    val diffIsPlaying: StateFlow<Boolean> = diffPlayer.isPlaying
+    val diffProgress: StateFlow<Float> = diffPlayer.progress
+    val diffBoostDb: StateFlow<Float> = diffPlayer.boostDb
 
     private var queueUris: List<Uri> = emptyList()
     private var queueIndex: Int = 0
     private var lastUri: Uri? = null
+    private var lastNullUriB: Uri? = null
+    private var lastNullChannelMode: Int = 0
+    private var cachedNullResultB: NativeAnalysisResult? = null
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
+    private var batchJob: Job? = null
 
     fun analyzeUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -288,11 +325,42 @@ class InspectViewModel : ViewModel() {
     }
 
     fun clearNullTest() {
+        diffPlayer.releaseFile()
+        lastNullUriB = null
+        cachedNullResultB = null
         _nullTestState.value = NullTestUiState.Idle
     }
 
-    fun runNullTest(context: Context, uriB: Uri) {
+    fun toggleDiffPlayPause() {
+        diffPlayer.togglePlayPause()
+    }
+
+    fun seekDiffFraction(fraction: Float) {
+        diffPlayer.seekFraction(fraction)
+    }
+
+    fun setDiffBoostDb(db: Float) {
+        diffPlayer.setBoostDb(db)
+    }
+
+    fun switchNullChannelMode(context: Context, mode: Int) {
+        val uriB = lastNullUriB ?: return
+        if (mode == lastNullChannelMode && _nullTestState.value is NullTestUiState.Success) return
+        runNullTest(context, uriB, channelMode = mode, reuseResultB = cachedNullResultB)
+    }
+
+    fun runNullTest(
+        context: Context,
+        uriB: Uri,
+        channelMode: Int = 0,
+        reuseResultB: NativeAnalysisResult? = null
+    ) {
         val uriA = lastUri ?: return
+        stopPlayback()
+        diffPlayer.releaseFile()
+        lastNullUriB = uriB
+        lastNullChannelMode = channelMode
+
         val appCtx = context.applicationContext
         val currentSuccess = uiState.value as? InspectUiState.Success
         val nameA = currentSuccess?.fileName ?: resolveFileName(appCtx, uriA)
@@ -310,33 +378,44 @@ class InspectViewModel : ViewModel() {
                     return@launch
                 }
                 val current = _settings.value
-                var resB: NativeAnalysisResult? = null
+                val diffFile = java.io.File(appCtx.cacheDir, "qaudio_null_diff.f32")
+                diffFile.delete()
+
+                var resB: NativeAnalysisResult? = reuseResultB
                 val res = pfdA.use { a ->
                     pfdB.use { b ->
                         val cmp = NativeAudioEngine.compareFds(
                             fdA = a.fd,
                             fdB = b.fd,
                             fftSize = current.fftSize,
-                            windowType = current.windowType
-                        )
-                        resB = NativeAudioEngine.analyzeFd(
-                            fd = b.fd,
-                            fftSize = current.fftSize,
                             windowType = current.windowType,
-                            channelMode = 0
+                            channelMode = channelMode,
+                            diffFloatPath = diffFile.absolutePath
                         )
+                        if (resB == null) {
+                            resB = NativeAudioEngine.analyzeFd(
+                                fd = b.fd,
+                                fftSize = current.fftSize,
+                                windowType = current.windowType,
+                                channelMode = 0
+                            )
+                        }
                         cmp
                     }
                 }
                 if (res.error.isNotBlank()) {
+                    diffFile.delete()
                     _nullTestState.value = NullTestUiState.Error(res.error)
                 } else {
+                    cachedNullResultB = resB?.takeIf { it.error.isBlank() }
+                    diffPlayer.load(diffFile, res.targetSampleRate)
                     _nullTestState.value = NullTestUiState.Success(
                         fileNameA = nameA,
                         fileNameB = nameB,
                         result = res,
+                        channelMode = channelMode,
                         resultA = currentSuccess?.result,
-                        resultB = resB?.takeIf { it.error.isBlank() }
+                        resultB = cachedNullResultB
                     )
                 }
             } catch (t: Throwable) {
@@ -362,8 +441,119 @@ class InspectViewModel : ViewModel() {
         }
     }
 
+    fun clearBatchScan() {
+        batchJob?.cancel()
+        batchJob = null
+        _batchScanState.value = BatchScanUiState.Idle
+    }
+
+    fun openBatchItem(context: Context, itemUri: Uri, allItems: List<BatchScanItem>) {
+        val uris = allItems.map { it.uri }
+        val idx = uris.indexOf(itemUri).coerceAtLeast(0)
+        clearBatchScan()
+        if (uris.isNotEmpty()) {
+            queueUris = uris
+            queueIndex = idx
+            analyzeUriInternal(context, uris[idx])
+        }
+    }
+
+    fun scanFolderTree(context: Context, treeUri: Uri) {
+        batchJob?.cancel()
+        val appCtx = context.applicationContext
+        val folderName = DocumentsContract.getTreeDocumentId(treeUri)
+            .substringAfterLast(':')
+            .substringAfterLast('/')
+            .ifBlank { "Selected Folder" }
+
+        _batchScanState.value = BatchScanUiState.Scanning(folderName, 0, 0, "Listing files...", emptyList())
+
+        batchJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val found = collectAudioDocuments(appCtx, treeUri, maxItems = 120)
+                if (found.isEmpty()) {
+                    _batchScanState.value = BatchScanUiState.Error("No supported audio files found in $folderName.")
+                    return@launch
+                }
+
+                val scanned = ArrayList<BatchScanItem>(found.size)
+                for ((idx, pair) in found.withIndex()) {
+                    if (!kotlinx.coroutines.currentCoroutineContext().let { true } || batchJob?.isCancelled == true) break
+                    val (fileUri, displayName) = pair
+                    _batchScanState.value = BatchScanUiState.Scanning(
+                        folderName = folderName,
+                        currentIndex = idx + 1,
+                        totalCount = found.size,
+                        currentFile = displayName,
+                        items = scanned.toList()
+                    )
+                    val pfd = appCtx.contentResolver.openFileDescriptor(fileUri, "r") ?: continue
+                    val res = pfd.use { descriptor ->
+                        NativeAudioEngine.analyzeFd(
+                            fd = descriptor.fd,
+                            fftSize = 4096,
+                            windowType = 0,
+                            channelMode = 0
+                        )
+                    }
+                    if (res.error.isBlank()) {
+                        scanned.add(BatchScanItem(fileUri, displayName, res))
+                    }
+                }
+                _batchScanState.value = BatchScanUiState.Complete(folderName, scanned.toList())
+            } catch (_: kotlinx.coroutines.CancellationException) {
+                // Cancelled cleanly
+            } catch (t: Throwable) {
+                _batchScanState.value = BatchScanUiState.Error(t.message ?: "Folder scan failed.")
+            }
+        }
+    }
+
+    private fun collectAudioDocuments(
+        context: Context,
+        treeUri: Uri,
+        maxItems: Int
+    ): List<Pair<Uri, String>> {
+        val audioExts = setOf("flac", "wav", "m4a", "alac", "mp3", "aac", "ogg", "opus", "dsf", "dff", "ape", "wv", "aiff", "aif")
+        val results = mutableListOf<Pair<Uri, String>>()
+        val queue = ArrayDeque<String>()
+        queue.add(DocumentsContract.getTreeDocumentId(treeUri))
+
+        while (queue.isNotEmpty() && results.size < maxItems) {
+            val parentDocId = queue.removeFirst()
+            val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+            val projection = arrayOf(
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE
+            )
+            context.contentResolver.query(childrenUri, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
+                val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
+                val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
+                while (cursor.moveToNext() && results.size < maxItems) {
+                    val docId = cursor.getString(idCol)
+                    val name = cursor.getString(nameCol) ?: docId
+                    val mime = cursor.getString(mimeCol) ?: ""
+                    if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
+                        queue.addLast(docId)
+                    } else {
+                        val ext = name.substringAfterLast('.', "").lowercase()
+                        if (mime.startsWith("audio/") || ext in audioExts) {
+                            val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                            results.add(docUri to name)
+                        }
+                    }
+                }
+            }
+        }
+        return results.sortedBy { it.second.lowercase() }
+    }
+
     override fun onCleared() {
         super.onCleared()
+        batchJob?.cancel()
         stopPlayback()
+        diffPlayer.releaseFile()
     }
 }
