@@ -773,6 +773,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
     BatchScanDialog(
         state = batchScanState,
         onPickFolder = { folderPicker.launch(null) },
+        onStopScan = { viewModel.stopBatchScan() },
         onOpenTrack = { item, allItems ->
             viewModel.openBatchItem(context, item.uri, allItems)
         },

@@ -1,0 +1,63 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Main stylized 'Q' forensic reticle ring (safe zone 24..84) -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M52,51m-22,0a22,22 0,1 1,44 0a22,22 0,1 1,-44 0"
+        android:strokeWidth="6.2">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="74"
+                android:endY="73"
+                android:startX="30"
+                android:startY="29"
+                android:type="linear">
+                <item android:color="#97F0FF" android:offset="0.0" />
+                <item android:color="#4DD0E1" android:offset="0.55" />
+                <item android:color="#26A69A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Diagonal 'Q' tail needle -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M65,64L79,78"
+        android:strokeLineCap="round"
+        android:strokeWidth="6.4">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="79"
+                android:endY="78"
+                android:startX="65"
+                android:startY="64"
+                android:type="linear">
+                <item android:color="#4DD0E1" android:offset="0.0" />
+                <item android:color="#26A69A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Inner spectrum analyzer bars inside the Q aperture -->
+    <path
+        android:fillColor="#26A69A"
+        android:pathData="M39.5,48h3a1.5,1.5 0,0 1,1.5 1.5v6a1.5,1.5 0,0 1,-1.5 1.5h-3a1.5,1.5 0,0 1,-1.5 -1.5v-6a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <path
+        android:fillColor="#4DD0E1"
+        android:pathData="M45,42h3a1.5,1.5 0,0 1,1.5 1.5v16a1.5,1.5 0,0 1,-1.5 1.5h-3a1.5,1.5 0,0 1,-1.5 -1.5v-16a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <path
+        android:fillColor="#97F0FF"
+        android:pathData="M50.5,37h3a1.5,1.5 0,0 1,1.5 1.5v25a1.5,1.5 0,0 1,-1.5 1.5h-3a1.5,1.5 0,0 1,-1.5 -1.5v-25a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <path
+        android:fillColor="#4DD0E1"
+        android:pathData="M56,43h3a1.5,1.5 0,0 1,1.5 1.5v14a1.5,1.5 0,0 1,-1.5 1.5h-3a1.5,1.5 0,0 1,-1.5 -1.5v-14a1.5,1.5 0,0 1,1.5 -1.5z" />
+    <path
+        android:fillColor="#26A69A"
+        android:pathData="M61.5,47h3a1.5,1.5 0,0 1,1.5 1.5v7a1.5,1.5 0,0 1,-1.5 1.5h-3a1.5,1.5 0,0 1,-1.5 -1.5v-7a1.5,1.5 0,0 1,1.5 -1.5z" />
+</vector>

@@ -116,6 +116,7 @@ fun VerdictCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
                         .background(statusColor.copy(alpha = 0.18f))
+                        .glossaryTrigger("cutoff")
                         .padding(horizontal = 12.dp, vertical = 6.dp)
                 ) {
                     Text(
@@ -252,7 +253,7 @@ fun VerdictCard(
                 MetricCell(
                     label = "CODEC",
                     value = result.codecName.uppercase(Locale.US),
-                    glossaryKey = "cutoff"
+                    glossaryKey = "codec"
                 )
             }
 

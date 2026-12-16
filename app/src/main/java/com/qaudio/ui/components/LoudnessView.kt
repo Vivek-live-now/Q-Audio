@@ -177,9 +177,9 @@ fun LoudnessView(
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 LoudnessRow("Max Short-Term (3s)", String.format(Locale.US, "%.1f LUFS", result.maxShortTermLufs), glossaryKey = "lufs")
                 LoudnessRow("Loudness Range (LRA)", String.format(Locale.US, "%.1f LU", result.loudnessRangeLu), glossaryKey = "lra")
-                LoudnessRow("Sample Peak", String.format(Locale.US, "%.2f dBFS", result.samplePeakDbfs), glossaryKey = "true_peak")
-                LoudnessRow("Average RMS", String.format(Locale.US, "%.2f dBFS", result.rmsDbfs), glossaryKey = "lufs")
-                LoudnessRow("Crest Factor", String.format(Locale.US, "%.1f dB", result.crestFactorDb), glossaryKey = "dr_score")
+                LoudnessRow("Sample Peak", String.format(Locale.US, "%.2f dBFS", result.samplePeakDbfs), glossaryKey = "sample_peak")
+                LoudnessRow("Average RMS", String.format(Locale.US, "%.2f dBFS", result.rmsDbfs), glossaryKey = "sample_peak")
+                LoudnessRow("Crest Factor", String.format(Locale.US, "%.1f dB", result.crestFactorDb), glossaryKey = "crest_factor")
                 LoudnessRow(
                     label = "Clipped Samples",
                     value = "${result.clippedSamples}",

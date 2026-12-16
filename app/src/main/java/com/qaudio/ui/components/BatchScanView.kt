@@ -28,6 +28,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,6 +55,7 @@ import java.util.Locale
 fun BatchScanDialog(
     state: BatchScanUiState,
     onPickFolder: () -> Unit,
+    onStopScan: () -> Unit = {},
     onOpenTrack: (BatchScanItem, List<BatchScanItem>) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -109,26 +111,33 @@ fun BatchScanDialog(
             }
 
             if (state is BatchScanUiState.Scanning) {
-                Column(
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    val prog = if (state.totalCount > 0) state.currentIndex.toFloat() / state.totalCount else 0f
-                    LinearProgressIndicator(
-                        progress = { prog.coerceIn(0f, 1f) },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = QAudioColors.LabCyan,
-                        trackColor = QAudioColors.SurfaceContainer
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = state.currentFile,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = QAudioColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        val prog = if (state.totalCount > 0) state.currentIndex.toFloat() / state.totalCount else 0f
+                        LinearProgressIndicator(
+                            progress = { prog.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = QAudioColors.LabCyan,
+                            trackColor = QAudioColors.SurfaceContainer
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = state.currentFile,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = QAudioColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    TextButton(onClick = onStopScan) {
+                        Text("Stop", color = QAudioColors.StatusDanger, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
 

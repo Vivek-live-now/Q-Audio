@@ -137,6 +137,7 @@ class InspectViewModel : ViewModel() {
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
     private var batchJob: Job? = null
+    @Volatile private var batchScanGen: Long = 0L
 
     fun analyzeUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -442,9 +443,20 @@ class InspectViewModel : ViewModel() {
     }
 
     fun clearBatchScan() {
+        batchScanGen++
         batchJob?.cancel()
         batchJob = null
         _batchScanState.value = BatchScanUiState.Idle
+    }
+
+    fun stopBatchScan() {
+        batchScanGen++
+        batchJob?.cancel()
+        batchJob = null
+        val cur = _batchScanState.value
+        if (cur is BatchScanUiState.Scanning) {
+            _batchScanState.value = BatchScanUiState.Complete(cur.folderName, cur.items)
+        }
     }
 
     fun openBatchItem(context: Context, itemUri: Uri, allItems: List<BatchScanItem>) {
@@ -459,6 +471,7 @@ class InspectViewModel : ViewModel() {
     }
 
     fun scanFolderTree(context: Context, treeUri: Uri) {
+        val myGen = ++batchScanGen
         batchJob?.cancel()
         val appCtx = context.applicationContext
         val folderName = DocumentsContract.getTreeDocumentId(treeUri)
@@ -470,7 +483,10 @@ class InspectViewModel : ViewModel() {
 
         batchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val found = collectAudioDocuments(appCtx, treeUri, maxItems = 120)
+                val found = collectAudioDocuments(appCtx, treeUri, maxItems = 120) {
+                    !isActive || batchScanGen != myGen
+                }
+                if (!isActive || batchScanGen != myGen) return@launch
                 if (found.isEmpty()) {
                     _batchScanState.value = BatchScanUiState.Error("No supported audio files found in $folderName.")
                     return@launch
@@ -478,7 +494,7 @@ class InspectViewModel : ViewModel() {
 
                 val scanned = ArrayList<BatchScanItem>(found.size)
                 for ((idx, pair) in found.withIndex()) {
-                    if (!kotlinx.coroutines.currentCoroutineContext().let { true } || batchJob?.isCancelled == true) break
+                    if (!isActive || batchScanGen != myGen) return@launch
                     val (fileUri, displayName) = pair
                     _batchScanState.value = BatchScanUiState.Scanning(
                         folderName = folderName,
@@ -496,15 +512,20 @@ class InspectViewModel : ViewModel() {
                             channelMode = 0
                         )
                     }
+                    if (!isActive || batchScanGen != myGen) return@launch
                     if (res.error.isBlank()) {
                         scanned.add(BatchScanItem(fileUri, displayName, res))
                     }
                 }
-                _batchScanState.value = BatchScanUiState.Complete(folderName, scanned.toList())
+                if (isActive && batchScanGen == myGen) {
+                    _batchScanState.value = BatchScanUiState.Complete(folderName, scanned.toList())
+                }
             } catch (_: kotlinx.coroutines.CancellationException) {
                 // Cancelled cleanly
             } catch (t: Throwable) {
-                _batchScanState.value = BatchScanUiState.Error(t.message ?: "Folder scan failed.")
+                if (isActive && batchScanGen == myGen) {
+                    _batchScanState.value = BatchScanUiState.Error(t.message ?: "Folder scan failed.")
+                }
             }
         }
     }
@@ -512,14 +533,15 @@ class InspectViewModel : ViewModel() {
     private fun collectAudioDocuments(
         context: Context,
         treeUri: Uri,
-        maxItems: Int
+        maxItems: Int,
+        isStopped: () -> Boolean
     ): List<Pair<Uri, String>> {
         val audioExts = setOf("flac", "wav", "m4a", "alac", "mp3", "aac", "ogg", "opus", "dsf", "dff", "ape", "wv", "aiff", "aif")
         val results = mutableListOf<Pair<Uri, String>>()
         val queue = ArrayDeque<String>()
         queue.add(DocumentsContract.getTreeDocumentId(treeUri))
 
-        while (queue.isNotEmpty() && results.size < maxItems) {
+        while (queue.isNotEmpty() && results.size < maxItems && !isStopped()) {
             val parentDocId = queue.removeFirst()
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
             val projection = arrayOf(
@@ -531,7 +553,7 @@ class InspectViewModel : ViewModel() {
                 val idCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DOCUMENT_ID)
                 val nameCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                 val mimeCol = cursor.getColumnIndexOrThrow(DocumentsContract.Document.COLUMN_MIME_TYPE)
-                while (cursor.moveToNext() && results.size < maxItems) {
+                while (cursor.moveToNext() && results.size < maxItems && !isStopped()) {
                     val docId = cursor.getString(idCol)
                     val name = cursor.getString(nameCol) ?: docId
                     val mime = cursor.getString(mimeCol) ?: ""

@@ -1,6 +1,7 @@
 package com.qaudio.ui.components
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -28,16 +29,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeNullTestResult
 import com.qaudio.ui.theme.LocalDynamicLabTheme
+import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
 
@@ -56,13 +59,23 @@ fun Modifier.glossaryTrigger(termKey: String): Modifier = composed {
     )
 }
 
+data class GlossaryGaugeSpec(
+    val minLabel: String,
+    val midLabel: String,
+    val maxLabel: String,
+    val markerFraction: Float, // 0..1 position of this track's reading
+    val goodStart: Float,      // 0..1 green zone start
+    val goodEnd: Float         // 0..1 green zone end
+)
+
 data class GlossaryEntry(
     val key: String,
     val title: String,
     val category: String,
     val meaning: String,
     val targets: String,
-    val liveInsight: (NativeAnalysisResult?, NativeNullTestResult?) -> String?
+    val liveInsight: (NativeAnalysisResult?, NativeNullTestResult?) -> String?,
+    val gaugeSpec: (NativeAnalysisResult?, NativeNullTestResult?) -> GlossaryGaugeSpec? = { _, _ -> null }
 )
 
 object ForensicGlossaryCatalog {
@@ -72,15 +85,29 @@ object ForensicGlossaryCatalog {
             title = "Spectral Cutoff & Aliasing",
             category = "Spectral Forensics",
             meaning = "The highest frequency where real musical energy drops off into the background noise floor. Lossy codecs (MP3/AAC) slice off highs around 16–20 kHz, while upsampled 44.1 kHz masters hit a wall around 21–22 kHz.",
-            targets = "True Hi-Res: continuous >24.5 kHz • Clean CD: ~21–22 kHz • Lossy MP3/AAC: <20.5 kHz",
+            targets = "True Hi-Res: >24.5 kHz continuous • Clean CD: ~21–22 kHz • Lossy MP3/AAC: <20.5 kHz",
             liveInsight = { res, _ ->
                 res?.let {
                     String.format(
                         Locale.US,
-                        "This track reaches %.1f kHz (%s): %s",
+                        "Reaches %.1f kHz (%s): %s",
                         it.detectedCutoffHz / 1000f,
                         it.verdict.label,
                         it.explanation
+                    )
+                }
+            },
+            gaugeSpec = { res, _ ->
+                res?.let {
+                    val nyq = (it.sampleRate / 2f).coerceAtLeast(22050f)
+                    val frac = (it.detectedCutoffHz / nyq).coerceIn(0f, 1f)
+                    GlossaryGaugeSpec(
+                        minLabel = "0 kHz",
+                        midLabel = String.format(Locale.US, "%.1fk", nyq / 2000f),
+                        maxLabel = String.format(Locale.US, "%.1fk Nyq", nyq / 1000f),
+                        markerFraction = frac,
+                        goodStart = (20600f / nyq).coerceIn(0f, 0.95f),
+                        goodEnd = 1f
                     )
                 }
             }
@@ -99,13 +126,26 @@ object ForensicGlossaryCatalog {
                         "${it.effectiveBits} active bits inside a ${it.containerBits}-bit container with normal LSB entropy."
                     }
                 }
+            },
+            gaugeSpec = { res, _ ->
+                res?.let {
+                    val maxB = it.containerBits.coerceAtLeast(16).toFloat()
+                    GlossaryGaugeSpec(
+                        minLabel = "0 bit",
+                        midLabel = "16 bit",
+                        maxLabel = "${it.containerBits} bit",
+                        markerFraction = (it.effectiveBits / maxB).coerceIn(0f, 1f),
+                        goodStart = (16f / maxB).coerceIn(0f, 1f),
+                        goodEnd = 1f
+                    )
+                }
             }
         ),
         GlossaryEntry(
             key = "sample_rate",
             title = "Sample Rate & Nyquist Limit",
             category = "Digital Sampling",
-            meaning = "Number of audio snapshots taken per second. By Nyquist's theorem, the maximum frequency a file can represent is half the sample rate (e.g., 44.1 kHz -> 22.05 kHz; 96 kHz -> 48.0 kHz).",
+            meaning = "Number of audio snapshots taken per second. By Nyquist's theorem, the maximum frequency a file can represent is half the sample rate (44.1 kHz -> 22.05 kHz; 96 kHz -> 48.0 kHz).",
             targets = "CD Standard: 44.1 kHz • Video/Studio: 48 kHz • Hi-Res: 88.2 / 96 / 192 kHz",
             liveInsight = { res, _ ->
                 res?.let {
@@ -119,19 +159,45 @@ object ForensicGlossaryCatalog {
             }
         ),
         GlossaryEntry(
+            key = "codec",
+            title = "Codec & Container Format",
+            category = "Encoding Forensics",
+            meaning = "Audio compression codec (FLAC, ALAC, PCM, DSD = lossless; MP3, AAC, Opus = lossy) and file wrapper. Lossless wrappers preserve exact studio PCM — unless a lossy file was re-saved inside FLAC/ALAC.",
+            targets = "Archival Lossless: FLAC / ALAC / WAV / DSD • Avoid upscaled/FFmpeg-repacked transcodes",
+            liveInsight = { res, _ ->
+                res?.let {
+                    val enc = it.encoderTag.ifBlank { "No encoder tag" }
+                    "${it.codecName.uppercase(Locale.US)} (${if (it.isLosslessCodec) "Lossless" else "Lossy"}) • $enc"
+                }
+            }
+        ),
+        GlossaryEntry(
             key = "lufs",
-            title = "Integrated LUFS (EBU R128 / BS.1770-4)",
+            title = "Integrated LUFS (EBU R128)",
             category = "Loudness & Dynamics",
-            meaning = "Perceptual loudness averaged across the full song using K-weighting (modeling human ear sensitivity) with silence gating. Unlike raw RMS, it tracks how loud a track actually feels.",
-            targets = "Streaming Reference: -14 LUFS • Dynamic Masters: -16 to -12 LUFS • Heavily Limited: >-9 LUFS",
+            meaning = "Perceptual loudness averaged across the full song using K-weighting (modeling human ear sensitivity) with silence gating. Unlike raw RMS, it reflects how loud a track actually sounds.",
+            targets = "Streaming Ref: -14 LUFS • Dynamic Masters: -16 to -12 LUFS • Loudness-War: >-9 LUFS",
             liveInsight = { res, _ ->
                 res?.let {
                     val note = when {
-                        it.integratedLufs > -9f -> "Very loud master — heavily compressed/limited."
+                        it.integratedLufs > -9f -> "Very loud master — heavily limited."
                         it.integratedLufs > -13f -> "Moderately hot modern master."
-                        else -> "Preserves comfortable headroom for streaming."
+                        else -> "Preserves clean streaming headroom."
                     }
-                    String.format(Locale.US, "Measured %.1f LUFS (LRA %.1f LU). %s", it.integratedLufs, it.loudnessRangeLu, note)
+                    String.format(Locale.US, "%.1f LUFS (LRA %.1f LU). %s", it.integratedLufs, it.loudnessRangeLu, note)
+                }
+            },
+            gaugeSpec = { res, _ ->
+                res?.let {
+                    // Range -30 .. 0 LUFS; ideal -24..-12
+                    GlossaryGaugeSpec(
+                        minLabel = "-30",
+                        midLabel = "-14 Ref",
+                        maxLabel = "0 LUFS",
+                        markerFraction = ((it.integratedLufs + 30f) / 30f).coerceIn(0f, 1f),
+                        goodStart = ((-24f + 30f) / 30f),
+                        goodEnd = ((-11f + 30f) / 30f)
+                    )
                 }
             }
         ),
@@ -139,15 +205,40 @@ object ForensicGlossaryCatalog {
             key = "true_peak",
             title = "True Peak (dBTP)",
             category = "Headroom & Clipping",
-            meaning = "Measures analog reconstruction peaks BETWEEN digital samples using 4× oversampling. A song with 0.00 dBFS digital samples can still overshoot +0.5 dBTP inside your DAC.",
-            targets = "Ideal: <= -1.0 dBTP • Safe: <= 0.0 dBTP • Intersample Overs: > 0.0 dBTP",
+            meaning = "Measures analog peaks BETWEEN digital samples via 4× oversampling. A track hitting 0.00 dBFS digitally can still overshoot +0.5 dBTP inside your DAC reconstruction filter.",
+            targets = "Ideal: <= -1.0 dBTP • Safe: <= 0.0 dBTP • Inter-sample Overs: > 0.0 dBTP",
             liveInsight = { res, _ ->
                 res?.let {
                     if (it.truePeakDbtp > 0.0f) {
-                        String.format(Locale.US, "%+.2f dBTP — inter-sample reconstruction peaks exceed 0 dBFS!", it.truePeakDbtp)
+                        String.format(Locale.US, "%+.2f dBTP — inter-sample peaks exceed 0 dBFS!", it.truePeakDbtp)
                     } else {
-                        String.format(Locale.US, "%+.2f dBTP — clean true-peak headroom with no inter-sample overs.", it.truePeakDbtp)
+                        String.format(Locale.US, "%+.2f dBTP — clean headroom with no inter-sample overs.", it.truePeakDbtp)
                     }
+                }
+            },
+            gaugeSpec = { res, _ ->
+                res?.let {
+                    // Range -6 .. +2 dBTP; safe <= 0 (0.75)
+                    GlossaryGaugeSpec(
+                        minLabel = "-6 dBTP",
+                        midLabel = "0.0 Limit",
+                        maxLabel = "+2 dBTP",
+                        markerFraction = ((it.truePeakDbtp + 6f) / 8f).coerceIn(0f, 1f),
+                        goodStart = 0f,
+                        goodEnd = 0.75f
+                    )
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "sample_peak",
+            title = "Sample Peak vs RMS",
+            category = "Level Metering",
+            meaning = "Sample Peak is the single highest discrete PCM sample relative to 0 dBFS. Average RMS is long-term average energy — the gap between them reflects transient punch.",
+            targets = "Clean Sample Peak: <= -0.1 dBFS • RMS near -7 to -9 dBFS means heavily limited pop",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Sample Peak %.2f dBFS, Average RMS %.2f dBFS.", it.samplePeakDbfs, it.rmsDbfs)
                 }
             }
         ),
@@ -155,11 +246,35 @@ object ForensicGlossaryCatalog {
             key = "dr_score",
             title = "TT Dynamic Range (DR Score)",
             category = "Dynamics Forensics",
-            meaning = "Compares the 2nd highest peak against the RMS loudness of the loudest 20% of 3-second blocks. Lower DR means transients were squashed by brickwall limiting.",
-            targets = "DR12+: Very Dynamic • DR8–DR11: Balanced Modern • DR7 or lower: Loudness-War Squashed",
+            meaning = "Compares the 2nd highest peak against the RMS loudness of the loudest 20% of 3-second blocks. Lower DR means drum hits and transients were crushed by brickwall limiting.",
+            targets = "DR12+: Very Dynamic • DR8–DR11: Balanced Modern • DR7 or lower: Brickwall Squashed",
             liveInsight = { res, _ ->
                 res?.let {
-                    "Scores DR${it.drScore} (Crest Factor ${String.format(Locale.US, "%.1f dB", it.crestFactorDb)})."
+                    "Overall DR${it.drScore} (Ch 1 DR${it.ch1DrScore}, Ch 2 DR${it.ch2DrScore})."
+                }
+            },
+            gaugeSpec = { res, _ ->
+                res?.let {
+                    GlossaryGaugeSpec(
+                        minLabel = "DR0",
+                        midLabel = "DR10",
+                        maxLabel = "DR20",
+                        markerFraction = (it.drScore / 20f).coerceIn(0f, 1f),
+                        goodStart = 0.50f,
+                        goodEnd = 1.0f
+                    )
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "crest_factor",
+            title = "Crest Factor (Peak − RMS)",
+            category = "Dynamics Forensics",
+            meaning = "Exact difference in dB between Peak level and long-term Average RMS level across the entire song (many apps label this 'Dynamic Range (dB)').",
+            targets = "Acoustic/Dynamic: >13 dB • Balanced: 10–13 dB • Heavily Limited: <9.5 dB",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Crest Factor is %.1f dB (Peak %.2f − RMS %.2f).", it.crestFactorDb, it.samplePeakDbfs, it.rmsDbfs)
                 }
             }
         ),
@@ -167,8 +282,8 @@ object ForensicGlossaryCatalog {
             key = "clipped_samples",
             title = "Clipped Samples",
             category = "Headroom & Clipping",
-            meaning = "Count of raw PCM samples hitting >= -0.001 dBFS full-scale ceiling. Flat-topped waveforms add harsh odd-order harmonic distortion.",
-            targets = "Clean Master: 0 clips • Minor Peaks: <50 • Heavy Digital Clipping: >200",
+            meaning = "Count of raw PCM samples hitting >= -0.001 dBFS ceiling. Flat-topped digital clipping injects harsh odd-order distortion.",
+            targets = "Clean Master: 0 clips • Minor Peaks: <50 • Heavy Clipping: >200",
             liveInsight = { res, _ ->
                 res?.let {
                     "Total: ${it.clippedSamples} clips (Ch 1: ${it.ch1ClippedSamples}, Ch 2: ${it.ch2ClippedSamples})."
@@ -179,8 +294,8 @@ object ForensicGlossaryCatalog {
             key = "lra",
             title = "Loudness Range (LRA)",
             category = "Loudness & Dynamics",
-            meaning = "Variation in short-term (3-second) loudness between the 10th and 95th percentiles. Tells you how much quiet verses contrast against loud choruses.",
-            targets = "Wide Acoustic/Classical: >8 LU • Balanced Pop/Rock: 4–7 LU • Flat Wall of Sound: <3 LU",
+            meaning = "Variation in short-term (3-second) loudness between the 10th and 95th percentiles. Shows how much quiet verses breathe compared to loud choruses.",
+            targets = "Wide Acoustic/Classical: >8 LU • Balanced Pop/Rock: 4–7 LU • Flat Wall: <3 LU",
             liveInsight = { res, _ ->
                 res?.let { String.format(Locale.US, "Loudness variation across track is %.1f LU.", it.loudnessRangeLu) }
             }
@@ -189,8 +304,8 @@ object ForensicGlossaryCatalog {
             key = "correlation",
             title = "Stereo Phase Correlation",
             category = "Stereo Forensics",
-            meaning = "Measures similarity between Left and Right channels from -1.0 (completely out-of-phase, cancels in mono) to +1.0 (identical mono). Healthy stereo music normally sits between +0.25 and +0.85.",
-            targets = "Healthy Stereo: +0.25 to +0.85 • Dual-Mono Fake Stereo: >= +0.99 • Phase Problem: < 0.0",
+            meaning = "Measures similarity between Left and Right channels from -1.0 (out-of-phase, cancels in mono) to +1.0 (identical dual-mono). Normal stereo music sits between +0.25 and +0.85.",
+            targets = "Healthy Stereo: +0.25 to +0.85 • Dual-Mono Fake Stereo: >= +0.99 • Phase Issue: <0.0",
             liveInsight = { res, _ ->
                 res?.let {
                     String.format(
@@ -201,14 +316,26 @@ object ForensicGlossaryCatalog {
                         it.stereoStatusLabel
                     )
                 }
+            },
+            gaugeSpec = { res, _ ->
+                res?.let {
+                    GlossaryGaugeSpec(
+                        minLabel = "-1.0 Out",
+                        midLabel = "0.0",
+                        maxLabel = "+1.0 Mono",
+                        markerFraction = ((it.stereoCorrelation + 1f) * 0.5f).coerceIn(0f, 1f),
+                        goodStart = 0.625f,
+                        goodEnd = 0.96f
+                    )
+                }
             }
         ),
         GlossaryEntry(
             key = "ms_ratio",
-            title = "Mid / Side Ratio & L/R Balance",
+            title = "Mid / Side Ratio & Balance",
             category = "Stereo Forensics",
-            meaning = "Mid = (L+R) center mono energy; Side = (L−R) stereo width energy. Positive M/S dB means center-focused mix; near 0 dB means very wide stereo.",
-            targets = "Typical Stereo Mix: +3 to +12 dB • Wide Spatial Mix: -1 to +3 dB • Balance Offset: ~0.0 dB",
+            meaning = "Mid = (L+R) center mono energy; Side = (L−R) stereo width energy. Positive M/S dB indicates center-anchored vocals/bass; near 0 dB indicates very wide stereo.",
+            targets = "Balanced Stereo: +3 to +12 dB • Wide Spatial Mix: -1 to +3 dB • L/R Balance: ~0.0 dB",
             liveInsight = { res, _ ->
                 res?.let {
                     String.format(Locale.US, "M/S ratio %+.1f dB, L/R level balance %+.2f dB.", it.midSideRatioDb, it.stereoBalanceDb)
@@ -219,8 +346,8 @@ object ForensicGlossaryCatalog {
             key = "null_depth",
             title = "Null Depth (A − B Residual)",
             category = "Null Test Forensics",
-            meaning = "After sample-rate matching, fractional alignment, polarity check, and gain matching, subtracts File B from File A. Lower dB means closer audio match (-120 dB = exact cancellation).",
-            targets = "Bit-Identical: <= -95 dB • Near-Identical/Dither: -60 to -95 dB • SRC/Lossy Diff: -22 to -60 dB",
+            meaning = "After sample-rate matching, fractional alignment, polarity check, and gain matching, subtracts File B from File A. Lower dB means closer match (-120 dB = exact cancellation).",
+            targets = "Bit-Identical: <= -95 dB • Near-Identical: -60 to -95 dB • SRC/Lossy Diff: -22 to -60 dB",
             liveInsight = { _, nt ->
                 nt?.let {
                     String.format(
@@ -230,6 +357,19 @@ object ForensicGlossaryCatalog {
                         it.offsetMs,
                         it.offsetSamples + it.fractionalOffsetSamples,
                         it.correlation
+                    )
+                }
+            },
+            gaugeSpec = { _, nt ->
+                nt?.let {
+                    // -120 dB (best, 0.0) .. 0 dB (worst, 1.0)
+                    GlossaryGaugeSpec(
+                        minLabel = "-120 dB (Exact)",
+                        midLabel = "-60 dB",
+                        maxLabel = "0 dB",
+                        markerFraction = ((it.nullDepthDb + 120f) / 120f).coerceIn(0f, 1f),
+                        goodStart = 0f,
+                        goodEnd = 0.50f
                     )
                 }
             }
@@ -253,6 +393,7 @@ fun ForensicGlossarySheet(
     val entry = ForensicGlossaryCatalog.find(activeKey)
     val dynTheme = LocalDynamicLabTheme.current
     val liveText = entry.liveInsight(analysisResult, nullTestResult)
+    val gauge = entry.gaugeSpec(analysisResult, nullTestResult)
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -301,6 +442,10 @@ fun ForensicGlossarySheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = QAudioColors.TextPrimary
             )
+
+            if (gauge != null) {
+                GlossaryRangeGauge(spec = gauge)
+            }
 
             if (!liveText.isNullOrBlank()) {
                 Card(
@@ -360,6 +505,46 @@ fun ForensicGlossarySheet(
             }
 
             Spacer(modifier = Modifier.height(14.dp))
+        }
+    }
+}
+
+@Composable
+private fun GlossaryRangeGauge(spec: GlossaryGaugeSpec) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(14.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .background(QAudioColors.ViewportBlack)
+        ) {
+            drawRect(
+                color = QAudioColors.StatusWarning.copy(alpha = 0.32f),
+                topLeft = Offset.Zero,
+                size = size
+            )
+            val gs = spec.goodStart.coerceIn(0f, 1f) * size.width
+            val gw = (spec.goodEnd.coerceIn(0f, 1f) - spec.goodStart.coerceIn(0f, 1f)).coerceAtLeast(0.01f) * size.width
+            drawRect(
+                color = QAudioColors.LabTeal.copy(alpha = 0.60f),
+                topLeft = Offset(gs, 0f),
+                size = Size(gw, size.height)
+            )
+            val pinX = spec.markerFraction.coerceIn(0f, 1f) * size.width
+            drawCircle(
+                color = Color.White,
+                radius = size.height * 0.42f,
+                center = Offset(pinX, size.height * 0.5f)
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(spec.minLabel, style = MonoReadoutStyle, fontSize = 10.sp, color = QAudioColors.TextSecondary)
+            Text(spec.midLabel, style = MonoReadoutStyle, fontSize = 10.sp, color = QAudioColors.TextSecondary)
+            Text(spec.maxLabel, style = MonoReadoutStyle, fontSize = 10.sp, color = QAudioColors.TextSecondary)
         }
     }
 }
