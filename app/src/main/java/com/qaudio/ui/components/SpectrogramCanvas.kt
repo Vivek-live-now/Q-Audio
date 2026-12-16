@@ -1,6 +1,5 @@
 package com.qaudio.ui.components
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -565,7 +564,7 @@ fun SpectrogramCanvas(
                         .align(Alignment.TopEnd)
                         .padding(8.dp)
                 ) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = controlsVisible,
                         enter = fadeIn(),
                         exit = fadeOut()
