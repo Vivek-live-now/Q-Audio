@@ -37,13 +37,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeNullTestResult
 import com.qaudio.ui.theme.LocalDynamicLabTheme
@@ -293,7 +297,14 @@ object ForensicGlossaryCatalog {
             targets = "Clean Master: 0 runs • Isolated peaks: minor • Sustained consecutive runs: audible distortion risk",
             liveInsight = { res, _ ->
                 res?.let {
-                    "Near-FS: ${it.clippedSamples} smp (${it.strictOverSamples} > 0 dBFS) • ${it.clipEvents} consecutive runs (longest ${it.longestClipSamples} smp)."
+                    String.format(
+                        Locale.US,
+                        "Near-FS: %,d smp (%,d > 0 dBFS) • %,d consecutive runs (longest %d smp).",
+                        it.clippedSamples,
+                        it.strictOverSamples,
+                        it.clipEvents,
+                        it.longestClipSamples
+                    )
                 }
             }
         ),
@@ -305,8 +316,11 @@ object ForensicGlossaryCatalog {
             targets = "Clean Master: None • Hard-limited / clipped PCM master: multiple flat-top events",
             liveInsight = { res, _ ->
                 res?.let {
-                    if (it.flatTopEvents > 0) "${it.flatTopEvents} flat-top events (${it.flatTopSamples} samples)."
-                    else "No sustained flat-top runs detected."
+                    if (it.flatTopEvents > 0) {
+                        String.format(Locale.US, "%,d flat-top events (%,d samples).", it.flatTopEvents, it.flatTopSamples)
+                    } else {
+                        "No sustained flat-top runs detected."
+                    }
                 }
             }
         ),
@@ -317,7 +331,7 @@ object ForensicGlossaryCatalog {
             meaning = "Counts reconstructed inter-sample points from the 4× Kaiser FIR filter exceeding 0.0 dBTP while discrete samples remain ≤ 0 dBFS. Signals potential DAC reconstruction clipping rather than proof of hard mastering clips.",
             targets = "Clean Headroom: 0 overs • Loud modern masters often trigger hundreds–thousands",
             liveInsight = { res, _ ->
-                res?.let { "${it.intersampleOvers} reconstructed inter-sample points exceed 0 dBTP." }
+                res?.let { String.format(Locale.US, "%,d reconstructed inter-sample points exceed 0 dBTP.", it.intersampleOvers) }
             }
         ),
         GlossaryEntry(
@@ -580,6 +594,16 @@ internal fun TransparentSheetNavigationBar() {
     }
 }
 
+@Composable
+internal fun sheetNavigationBarBottomPadding(): Dp {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val insetPx = ViewCompat.getRootWindowInsets(view.rootView)
+        ?.getInsets(WindowInsetsCompat.Type.navigationBars())
+        ?.bottom ?: 0
+    return with(density) { insetPx.toDp() }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ForensicGlossarySheet(
@@ -600,11 +624,11 @@ fun ForensicGlossarySheet(
         containerColor = QAudioColors.SurfaceContainer
     ) {
         TransparentSheetNavigationBar()
+        val navBottom = sheetNavigationBarBottomPadding()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp + navBottom),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

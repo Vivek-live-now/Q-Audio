@@ -413,12 +413,12 @@ private fun ConfidenceBreakdownSheet(
         containerColor = QAudioColors.SurfaceContainer
     ) {
         TransparentSheetNavigationBar()
+        val navBottom = sheetNavigationBarBottomPadding()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .navigationBarsPadding()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
+                .padding(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 8.dp + navBottom),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(

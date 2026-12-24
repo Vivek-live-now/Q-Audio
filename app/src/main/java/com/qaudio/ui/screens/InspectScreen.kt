@@ -119,6 +119,7 @@ import com.qaudio.ui.components.SpectrumRtaView
 import com.qaudio.ui.components.StereoView
 import com.qaudio.ui.components.TransparentSheetNavigationBar
 import com.qaudio.ui.components.VerdictCard
+import com.qaudio.ui.components.sheetNavigationBarBottomPadding
 import com.qaudio.ui.theme.DynamicLabTheme
 import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
@@ -791,11 +792,11 @@ fun InspectScreen(viewModel: InspectViewModel) {
             containerColor = QAudioColors.SurfaceContainer
         ) {
             TransparentSheetNavigationBar()
+            val navBottom = sheetNavigationBarBottomPadding()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                    .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp + navBottom),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text("Lab DSP Settings", style = MaterialTheme.typography.titleMedium)
