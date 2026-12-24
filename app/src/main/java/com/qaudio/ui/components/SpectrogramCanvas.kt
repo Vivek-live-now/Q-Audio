@@ -138,7 +138,6 @@ fun SpectrogramCanvas(
     playbackProgress: Float = 0f,
     onSeekFraction: ((Float) -> Unit)? = null,
     isFullScreen: Boolean = false,
-    useLogScale: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     var zoomX by remember(result) { mutableFloatStateOf(1f) }
@@ -171,25 +170,20 @@ fun SpectrogramCanvas(
     val currentOffsetY by rememberUpdatedState(offsetY)
     val currentAxisMode by rememberUpdatedState(zoomAxisMode)
     val currentOnSeek by rememberUpdatedState(onSeekFraction)
-    val currentUseLog by rememberUpdatedState(useLogScale)
 
     val bitmap: ImageBitmap? = remember(
         result.timeColumns,
         result.freqBins,
         result.spectrogramDb,
-        result.maxFreqHz,
         dbFloor,
-        palette,
-        useLogScale
+        palette
     ) {
         buildAndroidSpectrogramBitmap(
             cols = result.timeColumns,
             bins = result.freqBins,
             magnitudesDb = result.spectrogramDb,
             dbFloor = dbFloor,
-            palette = palette,
-            useLogScale = useLogScale,
-            maxFreqHz = result.maxFreqHz
+            palette = palette
         )?.asImageBitmap()
     }
 
@@ -203,8 +197,8 @@ fun SpectrogramCanvas(
     }
 
     val visibleFreqSpanHz = (result.maxFreqHz / zoomY.coerceAtLeast(1f)).coerceAtLeast(1f)
-    val freqTicks = remember(result.maxFreqHz, visibleFreqSpanHz, useLogScale) {
-        buildFrequencyTicks(result.maxFreqHz, visibleFreqSpanHz, useLogScale)
+    val freqTicks = remember(result.maxFreqHz, visibleFreqSpanHz) {
+        buildFrequencyTicks(result.maxFreqHz, visibleFreqSpanHz)
     }
 
     val containerMod = if (isFullScreen) {
@@ -223,9 +217,7 @@ fun SpectrogramCanvas(
         val totalW = width * currentZoomX
         val totalH = height * currentZoomY
         val timeFrac = ((clampedX - currentOffsetX) / totalW).coerceIn(0f, 1f)
-        val yRatio = (1f - (clampedY - currentOffsetY) / totalH).coerceIn(0f, 1f)
-        val freqHz = ratioToFrequency(yRatio, result.maxFreqHz, currentUseLog)
-        val freqFrac = (freqHz / result.maxFreqHz).coerceIn(0f, 1f)
+        val freqFrac = (1f - (clampedY - currentOffsetY) / totalH).coerceIn(0f, 1f)
 
         val col = (timeFrac * (result.timeColumns - 1)).roundToInt()
             .coerceIn(0, (result.timeColumns - 1).coerceAtLeast(0))
@@ -238,7 +230,7 @@ fun SpectrogramCanvas(
             xPx = clampedX,
             yPx = clampedY,
             timeSec = (timeFrac * result.durationSeconds).roundToInt(),
-            freqHz = freqHz,
+            freqHz = freqFrac * result.maxFreqHz,
             db = db
         )
         currentOnSeek?.invoke(timeFrac)
@@ -265,7 +257,7 @@ fun SpectrogramCanvas(
                 val heightPx = with(LocalDensity.current) { maxHeight.toPx() }
                 val textHalfPx = with(LocalDensity.current) { 8.dp.toPx() }
                 freqTicks.forEach { freq ->
-                    val ratio = frequencyToRatio(freq, result.maxFreqHz, useLogScale)
+                    val ratio = (freq / result.maxFreqHz.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     val screenY = offsetY + (1f - ratio) * heightPx * zoomY
                     if (screenY in -textHalfPx..(heightPx + textHalfPx)) {
                         val yPx = (screenY - textHalfPx)
@@ -486,7 +478,7 @@ fun SpectrogramCanvas(
                     // Frequency gridlines matching zoomed Y-axis ticks
                     freqTicks.forEach { freq ->
                         if (freq > 0f && freq < result.maxFreqHz) {
-                            val ratio = frequencyToRatio(freq, result.maxFreqHz, useLogScale)
+                            val ratio = (freq / result.maxFreqHz).coerceIn(0f, 1f)
                             val y = offsetY + (1f - ratio) * size.height * zoomY
                             if (y in 0f..size.height) {
                                 drawLine(
@@ -501,7 +493,7 @@ fun SpectrogramCanvas(
 
                     // Cutoff indicator line
                     if (result.maxFreqHz > 0f && result.detectedCutoffHz > 0f) {
-                        val ratio = frequencyToRatio(result.detectedCutoffHz, result.maxFreqHz, useLogScale)
+                        val ratio = (result.detectedCutoffHz / result.maxFreqHz).coerceIn(0f, 1f)
                         val cutoffY = offsetY + (1f - ratio) * size.height * zoomY
                         if (cutoffY in 0f..size.height) {
                             drawLine(
@@ -694,32 +686,8 @@ fun SpectrogramCanvas(
     }
 }
 
-private const val kLogMinFreqHz = 20f
-
-internal fun frequencyToRatio(freqHz: Float, maxFreqHz: Float, useLogScale: Boolean): Float {
-    val maxF = maxFreqHz.coerceAtLeast(kLogMinFreqHz * 2f)
-    if (!useLogScale) return (freqHz / maxF).coerceIn(0f, 1f)
-    val f = freqHz.coerceIn(kLogMinFreqHz, maxF)
-    return (kotlin.math.ln(f / kLogMinFreqHz) / kotlin.math.ln(maxF / kLogMinFreqHz)).coerceIn(0f, 1f)
-}
-
-internal fun ratioToFrequency(ratio: Float, maxFreqHz: Float, useLogScale: Boolean): Float {
-    val maxF = maxFreqHz.coerceAtLeast(kLogMinFreqHz * 2f)
-    val r = ratio.coerceIn(0f, 1f)
-    if (!useLogScale) return r * maxF
-    return (kLogMinFreqHz * Math.pow((maxF / kLogMinFreqHz).toDouble(), r.toDouble())).toFloat()
-}
-
-internal fun buildFrequencyTicks(
-    maxFreqHz: Float,
-    visibleSpanHz: Float = maxFreqHz,
-    useLogScale: Boolean = false
-): List<Float> {
+internal fun buildFrequencyTicks(maxFreqHz: Float, visibleSpanHz: Float = maxFreqHz): List<Float> {
     if (maxFreqHz <= 0f) return listOf(0f)
-    if (useLogScale) {
-        val candidates = listOf(20f, 50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f, 40000f, 80000f)
-        return candidates.filter { it <= maxFreqHz * 0.995f }.ifEmpty { listOf(kLogMinFreqHz, maxFreqHz) }
-    }
     val span = visibleSpanHz.coerceIn(500f, maxFreqHz)
     val step = when {
         span <= 3000f -> 250f
@@ -813,31 +781,18 @@ internal fun buildAndroidSpectrogramBitmap(
     bins: Int,
     magnitudesDb: FloatArray,
     dbFloor: Float,
-    palette: SpectrogramPalette,
-    useLogScale: Boolean = false,
-    maxFreqHz: Float = 24000f
+    palette: SpectrogramPalette
 ): android.graphics.Bitmap? {
     if (cols <= 0 || bins <= 0 || magnitudesDb.size < cols * bins) return null
     val pixels = IntArray(cols * bins)
     val range = (0f - dbFloor).coerceAtLeast(10f)
     val stops = stopsForPalette(palette)
 
-    // Precompute source bin index per output row for instant linear/log remapping
-    val srcBinForY = IntArray(bins) { y ->
-        val ratio = (bins - 1 - y).toFloat() / (bins - 1).coerceAtLeast(1)
-        val linFrac = if (useLogScale && maxFreqHz > kLogMinFreqHz * 2f) {
-            (ratioToFrequency(ratio, maxFreqHz, true) / maxFreqHz).coerceIn(0f, 1f)
-        } else {
-            ratio
-        }
-        (linFrac * (bins - 1)).roundToInt().coerceIn(0, bins - 1)
-    }
-
     for (x in 0 until cols) {
-        val base = x * bins
-        for (y in 0 until bins) {
-            val db = magnitudesDb[base + srcBinForY[y]]
+        for (b in 0 until bins) {
+            val db = magnitudesDb[x * bins + b]
             val norm = ((db - dbFloor) / range).coerceIn(0f, 1f)
+            val y = bins - 1 - b
             pixels[y * cols + x] = if (palette == SpectrogramPalette.SPEK) {
                 spekColor(norm)
             } else {

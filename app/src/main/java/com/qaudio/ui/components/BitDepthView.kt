@@ -189,7 +189,6 @@ fun SpectrumRtaView(
     playbackProgress: Float = 0f,
     isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
-    useLogScale: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
@@ -263,18 +262,12 @@ fun SpectrumRtaView(
             if (frac != null && result.peakSpectrumDb.isNotEmpty()) {
                 val peak = result.peakSpectrumDb
                 val mean = result.meanSpectrumDb
-                val freqHz = ratioToFrequency(frac, result.maxFreqHz, useLogScale)
-                val linFrac = (freqHz / result.maxFreqHz.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                val idx = (linFrac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                val idx = (frac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                val freqKhz = (result.maxFreqHz * frac) / 1000f
                 val pDb = peak[idx]
                 val mDb = mean.getOrElse(idx) { dbFloor }
-                val freqLabel = if (freqHz >= 1000f) {
-                    String.format(Locale.US, "%.1fkHz", freqHz / 1000f)
-                } else {
-                    String.format(Locale.US, "%.0fHz", freqHz)
-                }
                 Text(
-                    text = String.format(Locale.US, "%s P:%.1f M:%.1f dB", freqLabel, pDb, mDb),
+                    text = String.format(Locale.US, "%.1fkHz P:%.1f M:%.1f dB", freqKhz, pDb, mDb),
                     style = MonoReadoutStyle,
                     fontSize = 10.sp,
                     color = dynTheme.accent
@@ -374,15 +367,10 @@ fun SpectrumRtaView(
                     )
                 }
 
-                val sampleCount = 512
+                val step = (peak.size / 512).coerceAtLeast(1)
                 var first = true
-                for (s in 0..sampleCount) {
-                    val frac = s.toFloat() / sampleCount
-                    val x = frac * size.width
-                    val linFrac = if (useLogScale) {
-                        (ratioToFrequency(frac, result.maxFreqHz, true) / result.maxFreqHz.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    } else frac
-                    val i = (linFrac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                for (i in peak.indices step step) {
+                    val x = (i.toFloat() / (peak.size - 1)) * size.width
                     val pNorm = ((peak[i] - dbFloor) / range).coerceIn(0f, 1f)
                     val mNorm = ((mean.getOrElse(i) { dbFloor } - dbFloor) / range).coerceIn(0f, 1f)
                     val py = size.height * (1f - pNorm)
@@ -405,15 +393,10 @@ fun SpectrumRtaView(
                     val base0 = liveCol0 * bins
                     val base1 = liveCol1 * bins
                     val livePath = Path()
-                    val liveSamples = 360
+                    val bStep = (bins / 360).coerceAtLeast(1)
                     var lFirst = true
-                    for (s in 0..liveSamples) {
-                        val frac = s.toFloat() / liveSamples
-                        val x = frac * size.width
-                        val linFrac = if (useLogScale) {
-                            (ratioToFrequency(frac, result.maxFreqHz, true) / result.maxFreqHz.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                        } else frac
-                        val b = (linFrac * (bins - 1)).roundToInt().coerceIn(0, bins - 1)
+                    for (b in 0 until bins step bStep) {
+                        val x = (b.toFloat() / (bins - 1).coerceAtLeast(1)) * size.width
                         val db = result.spectrogramDb[base0 + b] +
                             (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
                         val lNorm = ((db - dbFloor) / range).coerceIn(0f, 1f)
@@ -430,10 +413,7 @@ fun SpectrumRtaView(
 
                 scrubFraction?.let { frac ->
                     val x = frac * size.width
-                    val linFrac = if (useLogScale) {
-                        (ratioToFrequency(frac, result.maxFreqHz, true) / result.maxFreqHz.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                    } else frac
-                    val idx = (linFrac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                    val idx = (frac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
                     val pNorm = ((peak[idx] - dbFloor) / range).coerceIn(0f, 1f)
                     val mNorm = ((mean.getOrElse(idx) { dbFloor } - dbFloor) / range).coerceIn(0f, 1f)
                     val py = size.height * (1f - pNorm)
@@ -458,14 +438,9 @@ fun SpectrumRtaView(
         ) {
             val ticks = 4
             for (i in 0..ticks) {
-                val frac = i.toFloat() / ticks
-                val f = ratioToFrequency(frac, result.maxFreqHz, useLogScale)
-                val label = when {
-                    f >= 1000f -> String.format(Locale.US, "%.0fk", f / 1000f)
-                    else -> String.format(Locale.US, "%.0f", f)
-                }
+                val f = (result.maxFreqHz * i) / ticks
                 Text(
-                    text = label,
+                    text = String.format(Locale.US, "%.0fk", f / 1000f),
                     color = QAudioColors.TextSecondary,
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace

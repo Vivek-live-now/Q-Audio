@@ -336,16 +336,14 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         palette = settings.palette,
                         playbackProgress = playbackProgress,
                         onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
-                        isFullScreen = true,
-                        useLogScale = settings.useLogScale
+                        isFullScreen = true
                     )
                     1 -> SpectrumRtaView(
                         result = success.result,
                         dbFloor = settings.dbFloor,
                         playbackProgress = playbackProgress,
                         isPlaying = isPlaying,
-                        isFullScreen = true,
-                        useLogScale = settings.useLogScale
+                        isFullScreen = true
                     )
                     2 -> LoudnessView(
                         result = success.result,
@@ -718,21 +716,6 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                             }
                                         }
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            FilterChip(
-                                                selected = settings.useLogScale,
-                                                onClick = {
-                                                    viewModel.updateSettings(context) {
-                                                        it.copy(useLogScale = !it.useLogScale)
-                                                    }
-                                                },
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = animatedTheme.accent.copy(alpha = 0.24f),
-                                                    selectedLabelColor = animatedTheme.accent,
-                                                    containerColor = animatedTheme.cardSurface.copy(alpha = 0.50f)
-                                                ),
-                                                label = { Text(if (settings.useLogScale) "Log" else "Lin", fontSize = 11.sp) },
-                                                modifier = Modifier.padding(end = 4.dp)
-                                            )
                                             IconButton(
                                                 onClick = { viewModel.exportSpectrogramPng(context) },
                                                 modifier = Modifier.size(36.dp)
@@ -762,8 +745,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         palette = settings.palette,
                                         playbackProgress = playbackProgress,
                                         onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
-                                        isFullScreen = false,
-                                        useLogScale = settings.useLogScale
+                                        isFullScreen = false
                                     )
                                     FrequencyBandSummaryCard(result = state.result)
                                 }
@@ -772,8 +754,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         result = state.result,
                                         dbFloor = settings.dbFloor,
                                         playbackProgress = playbackProgress,
-                                        isPlaying = isPlaying,
-                                        useLogScale = settings.useLogScale
+                                        isPlaying = isPlaying
                                     )
                                     FrequencyBandSummaryCard(result = state.result)
                                 }
@@ -873,20 +854,6 @@ fun InspectScreen(viewModel: InspectViewModel) {
                             label = { Text("$size", maxLines = 1, softWrap = false) }
                         )
                     }
-                }
-
-                Text("Frequency Scale (Spectro & RTA)", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = !settings.useLogScale,
-                        onClick = { viewModel.updateSettings(context) { it.copy(useLogScale = false) } },
-                        label = { Text("Linear") }
-                    )
-                    FilterChip(
-                        selected = settings.useLogScale,
-                        onClick = { viewModel.updateSettings(context) { it.copy(useLogScale = true) } },
-                        label = { Text("Logarithmic") }
-                    )
                 }
 
                 Text("Window Function", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
