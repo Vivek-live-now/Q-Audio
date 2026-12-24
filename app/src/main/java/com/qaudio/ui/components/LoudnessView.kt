@@ -312,19 +312,19 @@ fun LoudnessView(
                     color = dynTheme.accent
                 )
                 val nearFsText = if (result.strictOverSamples > 0) {
-                    "${result.clippedSamples} (${result.strictOverSamples} > 0 dBFS)"
+                    String.format(Locale.US, "%,d (%,d >0)", result.clippedSamples, result.strictOverSamples)
                 } else {
-                    "${result.clippedSamples}"
+                    String.format(Locale.US, "%,d", result.clippedSamples)
                 }
                 LoudnessRow(
-                    label = "Near-FS Samples (≥ −0.001 dB)",
+                    label = "Near-FS (≥ −0.001 dB)",
                     value = nearFsText,
                     valueColor = if (result.clippedSamples > 0) QAudioColors.StatusWarning else QAudioColors.LabTeal,
                     glossaryKey = "clipped_samples"
                 )
                 if (result.hasExtendedStats) {
                     val runDetail = if (result.clipEvents > 0 && result.firstClipSec >= 0.0) {
-                        "${result.clipEvents} events · 1st ${formatPreciseTime(result.firstClipSec)}"
+                        String.format(Locale.US, "%,d events · 1st %s", result.clipEvents, formatPreciseTime(result.firstClipSec))
                     } else {
                         "0 events"
                     }
@@ -347,7 +347,7 @@ fun LoudnessView(
                         )
                     }
                     val flatText = if (result.flatTopEvents > 0) {
-                        "${result.flatTopEvents} events (${result.flatTopSamples} smp)"
+                        String.format(Locale.US, "%,d events (%,d smp)", result.flatTopEvents, result.flatTopSamples)
                     } else {
                         "None"
                     }
@@ -359,7 +359,7 @@ fun LoudnessView(
                     )
                     LoudnessRow(
                         label = "Intersample Overs (> 0 dBTP)",
-                        value = "${result.intersampleOvers}",
+                        value = String.format(Locale.US, "%,d", result.intersampleOvers),
                         valueColor = if (result.intersampleOvers > 0) QAudioColors.StatusWarning else QAudioColors.LabTeal,
                         glossaryKey = "intersample_overs"
                     )
@@ -479,9 +479,19 @@ private fun LoudnessRow(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (glossaryKey != null) Modifier.glossaryTrigger(glossaryKey) else Modifier),
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, style = MaterialTheme.typography.bodyMedium, color = QAudioColors.TextSecondary)
-        Text(value, style = MonoReadoutStyle, color = valueColor)
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            color = QAudioColors.TextSecondary,
+            modifier = Modifier.weight(1f).padding(end = 12.dp)
+        )
+        Text(
+            text = value,
+            style = MonoReadoutStyle,
+            color = valueColor
+        )
     }
 }

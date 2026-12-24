@@ -33,6 +33,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -116,6 +117,7 @@ import com.qaudio.ui.components.SpectrogramCanvas
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.components.SpectrumRtaView
 import com.qaudio.ui.components.StereoView
+import com.qaudio.ui.components.TransparentSheetNavigationBar
 import com.qaudio.ui.components.VerdictCard
 import com.qaudio.ui.theme.DynamicLabTheme
 import com.qaudio.ui.theme.LocalDynamicLabTheme
@@ -788,9 +790,11 @@ fun InspectScreen(viewModel: InspectViewModel) {
             onDismissRequest = { showLabSheet = false },
             containerColor = QAudioColors.SurfaceContainer
         ) {
+            TransparentSheetNavigationBar()
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {

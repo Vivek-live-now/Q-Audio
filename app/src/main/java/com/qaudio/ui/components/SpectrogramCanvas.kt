@@ -255,7 +255,7 @@ fun SpectrogramCanvas(
                     .padding(end = 4.dp)
             ) {
                 val heightPx = with(LocalDensity.current) { maxHeight.toPx() }
-                val textHalfPx = with(LocalDensity.current) { 6.dp.toPx() }
+                val textHalfPx = with(LocalDensity.current) { 8.dp.toPx() }
                 freqTicks.forEach { freq ->
                     val ratio = (freq / result.maxFreqHz.coerceAtLeast(1f)).coerceIn(0f, 1f)
                     val screenY = offsetY + (1f - ratio) * heightPx * zoomY
@@ -280,6 +280,7 @@ fun SpectrogramCanvas(
                             text = label,
                             color = QAudioColors.TextSecondary,
                             fontSize = 10.sp,
+                            lineHeight = 11.sp,
                             fontFamily = FontFamily.Monospace,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
