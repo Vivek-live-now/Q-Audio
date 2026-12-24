@@ -477,6 +477,50 @@ int main() {
         assert(b.bandTrebleDb < -25.0f);
     }
 
+    // 22) Spike-resistant cutoff: 16.2 kHz lowpass with -80 dB broadband peak spikes (above -84 dB gate!)
+    // inside a 44.1 kHz lossless container MUST trigger Spike Suppression and flag LOSSY_TRANSCODE
+    {
+        qaudio::SpectrogramData spiky;
+        spiky.maxFreqHz = 22050.0f;
+        const size_t bins = 4097;
+        spiky.peakSpectrumDb.resize(bins, -80.0f);
+        spiky.meanSpectrumDb.resize(bins, -124.0f);
+        for (size_t b = 0; b < bins; ++b) {
+            float f = (static_cast<float>(b) / (bins - 1)) * spiky.maxFreqHz;
+            if (f < 16200.0f) {
+                float t = std::clamp((f - 1000.0f) / 15200.0f, 0.0f, 1.0f);
+                spiky.meanSpectrumDb[b] = -42.0f - 36.0f * t;
+                spiky.peakSpectrumDb[b] = -12.0f - 40.0f * t;
+            }
+        }
+        auto res = cutoffDetector.analyze(spiky, 44100, true);
+        std::cout << "[Test 22] Spiky 16k transcode cutoff=" << res.detectedCutoffHz
+                  << " Hz verdict=" << static_cast<int>(res.verdict) << "\n";
+        assert(res.verdict == qaudio::ForensicVerdict::LOSSY_TRANSCODE);
+        assert(res.detectedCutoffHz < 17500.0f);
+        assert(res.confidenceDetails.find("Spike Suppression") != std::string::npos);
+    }
+
+    // 23) Genuine CD track sloping gently to -102 dB mean near 21.6 kHz must stay CD_QUALITY
+    {
+        qaudio::SpectrogramData realCd;
+        realCd.maxFreqHz = 22050.0f;
+        const size_t bins = 4097;
+        realCd.peakSpectrumDb.resize(bins, -80.0f);
+        realCd.meanSpectrumDb.resize(bins, -104.0f);
+        for (size_t b = 0; b < bins; ++b) {
+            float f = (static_cast<float>(b) / (bins - 1)) * realCd.maxFreqHz;
+            float t = std::clamp(f / 21800.0f, 0.0f, 1.0f);
+            realCd.meanSpectrumDb[b] = -45.0f - 57.0f * t;
+            realCd.peakSpectrumDb[b] = -10.0f - 62.0f * t;
+        }
+        auto res = cutoffDetector.analyze(realCd, 44100, true);
+        std::cout << "[Test 23] Genuine sloped CD cutoff=" << res.detectedCutoffHz
+                  << " Hz verdict=" << static_cast<int>(res.verdict) << "\n";
+        assert(res.verdict == qaudio::ForensicVerdict::CD_QUALITY);
+        assert(res.detectedCutoffHz >= 21000.0f);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

@@ -89,6 +89,37 @@ CutoffAnalysis CutoffDetector::analyze(
         detectedCutoff = f;
     }
 
+    // Dual-curve spike suppression: rare broadband clicks/clipping transients can keep
+    // peakSpectrumDb above threshold even after meanSpectrumDb drops off a brickwall cliff
+    // (e.g. a 16 kHz MP3 with clipping spikes re-encoded into FLAC).
+    bool spikeSuppressed = false;
+    float meanPreDb = -120.0f;
+    float meanPostDb = -120.0f;
+    if (!spec.meanSpectrumDb.empty()) {
+        const auto& meanSpec = spec.meanSpectrumDb;
+        constexpr float kMeanFloorDb = -108.0f;
+        float meanCutoff = 10000.0f;
+        for (float f = nyquist * 0.98f; f >= 10000.0f; f -= stepHz) {
+            float localMean = bandMeanDb(meanSpec, nyquist, std::max(0.0f, f - 500.0f), f);
+            if (localMean > kMeanFloorDb) {
+                meanCutoff = f;
+                break;
+            }
+        }
+        if ((detectedCutoff - meanCutoff) >= 1500.0f &&
+            (meanCutoff + 500.0f) < nyquist * 0.98f) {
+            const float preLow = std::max(10000.0f, meanCutoff - 1500.0f);
+            const float postLow = meanCutoff + 500.0f;
+            const float postHigh = std::min(nyquist * 0.98f, meanCutoff + 3500.0f);
+            meanPreDb = bandMeanDb(meanSpec, nyquist, preLow, meanCutoff);
+            meanPostDb = bandMeanDb(meanSpec, nyquist, postLow, postHigh);
+            if (meanPostDb <= -110.0f && (meanPreDb - meanPostDb) >= 28.0f) {
+                detectedCutoff = meanCutoff;
+                spikeSuppressed = true;
+            }
+        }
+    }
+
     out.detectedCutoffHz = detectedCutoff;
     const bool hasUltrasonicRange = (nyquist > 26000.0f);
     if (hasUltrasonicRange) {
@@ -102,8 +133,12 @@ CutoffAnalysis CutoffDetector::analyze(
         << "8–12 kHz Ref Mean\t" << fmt1(highMidRefDb) << " dBFS\tUpper-mid air anchor avoids false cutoffs on sloped masters.\n"
         << "Adaptive Cutoff Floor\t" << fmt1(thresholdDb) << " dBFS\tclamp(min(Ref-68, Air-45), -96..-84 dBFS) brickwall threshold.\n"
         << "Detected Ceiling\t" << fmt1(detectedCutoff / 1000.0f) << " kHz / " << fmt1(nyquist / 1000.0f)
-        << " kHz\tHighest 500 Hz rolling peak band above " << fmt1(thresholdDb) << " dBFS.\n"
-        << (hasUltrasonicRange ? "Ultrasonic (>26 kHz)" : "Top-Octave (85–98% Nyq)")
+        << " kHz\tHighest active band above cutoff floor.\n";
+    if (spikeSuppressed) {
+        det << "Spike Suppression\t" << fmt1(meanPreDb) << " → " << fmt1(meanPostDb)
+            << " dBFS\tMean spectrum collapsed ≥28 dB below -110 dBFS; upper peak spikes ignored.\n";
+    }
+    det << (hasUltrasonicRange ? "Ultrasonic (>26 kHz)" : "Top-Octave (85–98% Nyq)")
         << "\t" << fmt1(out.ultrasonicEnergyDb) << " dBFS\tMean upper-spectrum energy level.\n"
         << "Codec Check\t" << (isLosslessCodec ? "Lossless" : "Lossy")
         << "\tContainer codec classification (" << fmt1(sampleRate / 1000.0f) << " kHz container).\n";

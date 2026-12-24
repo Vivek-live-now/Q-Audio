@@ -164,9 +164,17 @@ fun BitDepthView(
             ) {
                 Text("LSB (Bit 1)", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
                 Text(
-                    text = if (result.isFake24Bit) "Zero-padded 16-bit detected" else "Normal LSB entropy",
+                    text = when {
+                        !result.isLosslessCodec -> "Float output (lossy)"
+                        result.isFake24Bit -> "Zero-padded 16-bit detected"
+                        else -> "Normal LSB entropy"
+                    },
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (result.isFake24Bit) QAudioColors.StatusDanger else QAudioColors.LabTeal
+                    color = when {
+                        !result.isLosslessCodec -> QAudioColors.StatusWarning
+                        result.isFake24Bit -> QAudioColors.StatusDanger
+                        else -> QAudioColors.LabTeal
+                    }
                 )
                 Text("MSB (Bit $bits)", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
             }
