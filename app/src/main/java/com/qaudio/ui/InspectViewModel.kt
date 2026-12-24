@@ -103,7 +103,8 @@ data class LabSettings(
     val channelMode: Int = 0, // 0 = Mono (L+R), 1 = Ch 1 (Left), 2 = Ch 2 (Right)
     val dbFloor: Float = -120f,
     val palette: SpectrogramPalette = SpectrogramPalette.STANDARD_BLUE,
-    val adaptiveTheme: Boolean = true
+    val adaptiveTheme: Boolean = true,
+    val useLogScale: Boolean = false
 )
 
 private data class TrackTagInfo(

@@ -148,7 +148,7 @@ CutoffAnalysis CutoffDetector::analyze(
         out.confidence = 0.98f;
         std::ostringstream ss;
         ss << "Lossy codec detected; spectral ceiling at "
-           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
+           << fmt1(detectedCutoff / 1000.0f) << " kHz.";
         out.explanation = ss.str();
         det << "Heuristic Rule\t98% weight\tLossy codec detected directly in container stream header.\n";
         out.confidenceDetails = det.str();
@@ -161,7 +161,7 @@ CutoffAnalysis CutoffDetector::analyze(
         out.confidence = (detectedCutoff < 18500.0f) ? 0.95f : 0.85f;
         std::ostringstream ss;
         ss << "Sharp spectral cutoff at "
-           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
+           << fmt1(detectedCutoff / 1000.0f)
            << " kHz inside a lossless container (typical MP3/AAC transcode).";
         out.explanation = ss.str();
         if (detectedCutoff < 18500.0f) {
@@ -174,8 +174,8 @@ CutoffAnalysis CutoffDetector::analyze(
         out.confidence = 0.88f;
         std::ostringstream ss;
         ss << "No significant ultrasonic content above "
-           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
-           << " kHz in a " << (sampleRate / 1000.0f) << " kHz container (likely upsampled CD/48k master).";
+           << fmt1(detectedCutoff / 1000.0f)
+           << " kHz in a " << fmt1(sampleRate / 1000.0f) << " kHz container (likely upsampled CD/48k master).";
         out.explanation = ss.str();
         det << "Heuristic Rule\t88% weight\tContainer >48 kHz lacks energy above 24.5 kHz (typical 44.1/48k upsample).\n";
     } else if (sampleRate > 48000) {
@@ -209,7 +209,7 @@ CutoffAnalysis CutoffDetector::analyze(
             out.confidence = 0.87f;
             out.detectedCutoffHz = notchFreqHz;
             std::ostringstream ss;
-            ss << "Sharp notch at " << static_cast<int>(notchFreqHz / 100.0f) / 10.0f
+            ss << "Sharp notch at " << fmt1(notchFreqHz / 1000.0f)
                << " kHz followed by ultrasonic rebound (likely upsampling aliasing or HF synthesis).";
             out.explanation = ss.str();
             det << "Heuristic Rule\t87% weight\tDeep CD-Nyquist V-notch + ultrasonic rebound matches SRC aliasing/SBR.\n";
@@ -218,7 +218,7 @@ CutoffAnalysis CutoffDetector::analyze(
             out.confidence = 0.90f;
             std::ostringstream ss;
             ss << "Continuous spectral content up to "
-               << static_cast<int>(detectedCutoff / 100.0f) / 10.0f << " kHz.";
+               << fmt1(detectedCutoff / 1000.0f) << " kHz.";
             out.explanation = ss.str();
             det << "Heuristic Rule\t90% weight\tContinuous >24.5 kHz spectrum without a CD-Nyquist V-notch.\n";
         }
@@ -227,7 +227,7 @@ CutoffAnalysis CutoffDetector::analyze(
         out.confidence = 0.90f;
         std::ostringstream ss;
         ss << "CD-bandwidth lossless audio ("
-           << static_cast<int>(detectedCutoff / 100.0f) / 10.0f
+           << fmt1(detectedCutoff / 1000.0f)
            << " kHz ceiling) inside a 48 kHz container.";
         out.explanation = ss.str();
         det << "Heuristic Rule\t90% weight\tLossless 48 kHz container with spectral ceiling at 20.5–22.2 kHz.\n";
