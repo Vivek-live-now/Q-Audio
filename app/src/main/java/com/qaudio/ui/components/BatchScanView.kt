@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
@@ -61,7 +63,7 @@ fun BatchScanDialog(
 ) {
     if (state is BatchScanUiState.Idle) return
 
-    var filterMode by remember { mutableIntStateOf(0) } // 0=All, 1=Flagged/Fake, 2=HiRes, 3=Clipped
+    var filterMode by remember { mutableIntStateOf(0) } // 0=All, 1=HiRes, 2=CD, 3=Flagged, 4=Clipped
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -159,15 +161,18 @@ fun BatchScanDialog(
                     else -> emptyList()
                 }
 
+                val hiresCount = remember(allItems) {
+                    allItems.count { it.verdict == ForensicVerdict.TRUE_HIRES }
+                }
+                val cdCount = remember(allItems) {
+                    allItems.count { it.verdict == ForensicVerdict.CD_QUALITY }
+                }
                 val flaggedCount = remember(allItems) {
                     allItems.count {
                         it.verdict == ForensicVerdict.UPSAMPLED_CD ||
                             it.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
                             it.verdict == ForensicVerdict.FAKE_24BIT
                     }
-                }
-                val hiresCount = remember(allItems) {
-                    allItems.count { it.verdict == ForensicVerdict.TRUE_HIRES }
                 }
                 val clippedCount = remember(allItems) {
                     allItems.count { it.clippedSamples > 0 || it.truePeakDbtp > 0.0f }
@@ -176,36 +181,58 @@ fun BatchScanDialog(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
                         .padding(horizontal = 16.dp, vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf(
                         0 to "All (${allItems.size})",
-                        1 to "Flagged ($flaggedCount)",
-                        2 to "Hi-Res ($hiresCount)",
-                        3 to "Clip ($clippedCount)"
+                        1 to "Hi-Res ($hiresCount)",
+                        2 to "CD ($cdCount)",
+                        3 to "Flagged ($flaggedCount)",
+                        4 to "Clip ($clippedCount)"
                     ).forEach { (idx, lbl) ->
                         FilterChip(
                             selected = filterMode == idx,
                             onClick = { filterMode = idx },
-                            label = { Text(lbl, fontSize = 11.sp, maxLines = 1) }
+                            label = { Text(lbl, fontSize = 11.sp, maxLines = 1, softWrap = false) }
                         )
                     }
                 }
 
                 val shownItems = remember(allItems, filterMode) {
                     when (filterMode) {
-                        1 -> allItems.filter {
+                        1 -> allItems.filter { it.verdict == ForensicVerdict.TRUE_HIRES }
+                        2 -> allItems.filter { it.verdict == ForensicVerdict.CD_QUALITY }
+                        3 -> allItems.filter {
                             it.verdict == ForensicVerdict.UPSAMPLED_CD ||
                                 it.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
                                 it.verdict == ForensicVerdict.FAKE_24BIT
                         }
-                        2 -> allItems.filter { it.verdict == ForensicVerdict.TRUE_HIRES }
-                        3 -> allItems.filter { it.clippedSamples > 0 || it.truePeakDbtp > 0.0f }
+                        4 -> allItems.filter { it.clippedSamples > 0 || it.truePeakDbtp > 0.0f }
                         else -> allItems
                     }
                 }
 
+                if (shownItems.isEmpty() && allItems.isNotEmpty()) {
+                    val emptyLabel = when (filterMode) {
+                        1 -> "No True Hi-Res tracks in this folder."
+                        2 -> "No CD Quality tracks in this folder."
+                        3 -> "No flagged tracks in this folder."
+                        4 -> "No clipped or intersample-over tracks in this folder."
+                        else -> "No tracks match this filter."
+                    }
+                    Box(
+                        modifier = Modifier.weight(1f).fillMaxWidth().padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = emptyLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = QAudioColors.TextSecondary
+                        )
+                    }
+                } else {
                 LazyColumn(
                     modifier = Modifier
                         .weight(1f)
@@ -262,16 +289,29 @@ fun BatchScanDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
+                                    val codecLower = item.codecName.lowercase(Locale.US)
+                                    val isLossyHint = codecLower.startsWith("mp3") || codecLower == "aac" ||
+                                        codecLower == "opus" || codecLower == "vorbis" || codecLower.startsWith("wm")
                                     Text(
-                                        text = String.format(
-                                            Locale.US,
-                                            "%s • %.1fk • %d/%db • Cut %.1fk",
-                                            item.codecName.uppercase(Locale.US),
-                                            item.sampleRate / 1000f,
-                                            item.effectiveBits,
-                                            item.containerBits,
-                                            item.detectedCutoffHz / 1000f
-                                        ),
+                                        text = if (isLossyHint) {
+                                            String.format(
+                                                Locale.US,
+                                                "%s • %.1fk • Lossy • Cut %.1fk",
+                                                item.codecName.uppercase(Locale.US),
+                                                item.sampleRate / 1000f,
+                                                item.detectedCutoffHz / 1000f
+                                            )
+                                        } else {
+                                            String.format(
+                                                Locale.US,
+                                                "%s • %.1fk • %d/%db • Cut %.1fk",
+                                                item.codecName.uppercase(Locale.US),
+                                                item.sampleRate / 1000f,
+                                                item.effectiveBits,
+                                                item.containerBits,
+                                                item.detectedCutoffHz / 1000f
+                                            )
+                                        },
                                         style = MonoReadoutStyle,
                                         fontSize = 11.sp,
                                         color = QAudioColors.TextSecondary
@@ -312,6 +352,7 @@ fun BatchScanDialog(
                         }
                     }
                     item { Spacer(modifier = Modifier.height(16.dp)) }
+                }
                 }
             }
         }

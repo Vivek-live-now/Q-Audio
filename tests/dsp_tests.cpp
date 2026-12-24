@@ -333,6 +333,150 @@ int main() {
         assert(res.verdict == qaudio::ForensicVerdict::TRUE_HIRES);
     }
 
+    // 17) 64-tap 4x Kaiser FIR True Peak catches intersample overs on fs/4 +45deg sine
+    {
+        const int sr = 48000;
+        const size_t n = sr / 2;
+        std::vector<float> sig(n);
+        for (size_t i = 0; i < n; ++i) {
+            // Peak amplitude 1.25 (> 0 dBTP), discrete samples +/-0.884 (<= -1.07 dBFS)
+            sig[i] = 1.25f * std::sin(2.0f * kPi * 0.25f * static_cast<float>(i) + kPi * 0.25f);
+        }
+        qaudio::LoudnessAnalyzer la;
+        la.reset(sr, 1);
+        la.pushFrames(sig.data(), nullptr, n);
+        auto ls = la.finish();
+        std::cout << "[Test 17] Intersample samplePeak=" << ls.samplePeakDbfs
+                  << " dBFS truePeak=" << ls.truePeakDbtp
+                  << " dBTP overs=" << ls.intersampleOvers << "\n";
+        assert(ls.samplePeakDbfs < -1.0f);
+        assert(ls.truePeakDbtp > 1.5f);
+        assert(ls.intersampleOvers > 0);
+        assert(ls.clippedSamples == 0);
+    }
+
+    // 18) Three-tier clipping: isolated sample, reduced flat-top, hard clip run, float over (single-channel!)
+    {
+        const int sr = 48000;
+        std::vector<float> l(sr, 0.0f);
+        std::vector<float> r(sr, 0.1f); // quiet right channel proves single-channel detection works
+        // Isolated 1-sample ceiling touch at 0.1s
+        l[4800] = 1.0f;
+        // 5-sample flat-top below 0 dBFS (0.985f) at 0.2s
+        for (int k = 0; k < 5; ++k) l[9600 + k] = 0.985f;
+        // 4-sample hard-clipped run at 1.0f at 0.5s
+        for (int k = 0; k < 4; ++k) l[24000 + k] = 1.0f;
+        // Strict float over at 0.7s (isolated)
+        l[33600] = 1.12f;
+
+        qaudio::LoudnessAnalyzer la;
+        la.reset(sr, 2);
+        la.pushFrames(l.data(), r.data(), l.size());
+        auto ls = la.finish();
+        std::cout << "[Test 18] Clip nearFS=" << ls.clippedSamples
+                  << " strictOver=" << ls.strictOverSamples
+                  << " events=" << ls.clipEvents
+                  << " longest=" << ls.longestClipSamples
+                  << " flatEvents=" << ls.flatTopEvents
+                  << " flatSmp=" << ls.flatTopSamples
+                  << " firstSec=" << ls.firstClipSec
+                  << " peakSec=" << ls.samplePeakSec << "\n";
+        assert(ls.clippedSamples == 6); // 1 + 4 + 1
+        assert(ls.strictOverSamples == 1);
+        assert(ls.clipEvents == 1);
+        assert(ls.longestClipSamples == 4);
+        assert(std::abs(ls.firstClipSec - 0.5) < 0.001);
+        assert(ls.flatTopEvents == 2);   // 5-sample 0.985f flat-top + 4-sample 1.0f hard-clip flat-top
+        assert(ls.flatTopSamples == 9);  // 5 + 4
+        assert(std::abs(ls.samplePeakSec - 0.7) < 0.001);
+    }
+
+    // 19) DC offset (%) per channel and overall
+    {
+        const int sr = 48000;
+        const size_t n = sr;
+        std::vector<float> l(n, 0.05f);
+        std::vector<float> r(n, 0.0f);
+        qaudio::LoudnessAnalyzer la;
+        la.reset(sr, 2);
+        la.pushFrames(l.data(), r.data(), n);
+        auto ls = la.finish();
+        std::cout << "[Test 19] DC overall=" << ls.dcOffsetPct
+                  << "% ch1=" << ls.ch1DcOffsetPct
+                  << "% ch2=" << ls.ch2DcOffsetPct << "%\n";
+        assert(std::abs(ls.ch1DcOffsetPct - 5.0f) < 0.01f);
+        assert(std::abs(ls.ch2DcOffsetPct) < 0.001f);
+        assert(std::abs(ls.dcOffsetPct - 2.5f) < 0.01f);
+    }
+
+    // 20) Silence & internal gap detection
+    {
+        const int sr = 48000;
+        std::vector<float> sig;
+        auto pushSilence = [&](double sec) {
+            sig.insert(sig.end(), static_cast<size_t>(sr * sec), 0.0f);
+        };
+        auto pushTone = [&](double sec) {
+            size_t cnt = static_cast<size_t>(sr * sec);
+            for (size_t i = 0; i < cnt; ++i) {
+                sig.push_back(0.4f * std::sin(2.0f * kPi * 440.0f * static_cast<float>(i) / sr));
+            }
+        };
+        pushSilence(0.8);
+        pushTone(1.0);
+        pushSilence(0.9);
+        pushTone(1.0);
+        pushSilence(0.6);
+
+        qaudio::LoudnessAnalyzer la;
+        la.reset(sr, 1);
+        la.pushFrames(sig.data(), nullptr, sig.size());
+        auto ls = la.finish();
+        std::cout << "[Test 20] Lead=" << ls.leadingSilenceSec
+                  << "s trail=" << ls.trailingSilenceSec
+                  << "s gaps=" << ls.internalGapCount
+                  << " longest=" << ls.longestGapSec
+                  << "s @ " << ls.longestGapStartSec << "s\n";
+        assert(std::abs(ls.leadingSilenceSec - 0.8) < 0.02);
+        assert(std::abs(ls.trailingSilenceSec - 0.6) < 0.02);
+        assert(ls.internalGapCount == 1);
+        assert(std::abs(ls.longestGapSec - 0.9) < 0.02);
+        assert(std::abs(ls.longestGapStartSec - 1.8) < 0.02);
+    }
+
+    // 21) Relative frequency band energy share (1 kHz -> Mid, 100 Hz -> Bass)
+    {
+        const int sr = 48000;
+        const size_t n = sr * 2;
+        std::vector<float> midTone(n), bassTone(n);
+        for (size_t i = 0; i < n; ++i) {
+            float t = static_cast<float>(i) / sr;
+            midTone[i] = 0.5f * std::sin(2.0f * kPi * 1000.0f * t);
+            bassTone[i] = 0.5f * std::sin(2.0f * kPi * 100.0f * t);
+        }
+        qaudio::LoudnessAnalyzer laMid;
+        laMid.reset(sr, 1);
+        laMid.pushFrames(midTone.data(), nullptr, n);
+        auto m = laMid.finish();
+        std::cout << "[Test 21a] 1kHz bands sub=" << m.bandSubsonicDb
+                  << " bass=" << m.bandBassDb
+                  << " mid=" << m.bandMidDb
+                  << " treb=" << m.bandTrebleDb << " dB\n";
+        assert(m.bandMidDb > -1.0f);
+        assert(m.bandSubsonicDb < -25.0f);
+
+        qaudio::LoudnessAnalyzer laBass;
+        laBass.reset(sr, 1);
+        laBass.pushFrames(bassTone.data(), nullptr, n);
+        auto b = laBass.finish();
+        std::cout << "[Test 21b] 100Hz bands sub=" << b.bandSubsonicDb
+                  << " bass=" << b.bandBassDb
+                  << " mid=" << b.bandMidDb
+                  << " treb=" << b.bandTrebleDb << " dB\n";
+        assert(b.bandBassDb > -1.5f);
+        assert(b.bandTrebleDb < -25.0f);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

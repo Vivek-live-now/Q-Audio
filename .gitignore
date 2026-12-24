@@ -15,6 +15,10 @@ third_party/ffmpeg-android/
 ffmpeg-src/
 dsp_tests
 
+# Keystores / signing secrets
+*.jks
+*.keystore
+
 # IDE
 .idea/
 *.iml

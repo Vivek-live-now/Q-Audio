@@ -34,7 +34,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;)V"
+        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I)V"
     );
 
     jclass stringCls = env->FindClass("java/lang/String");
@@ -108,7 +108,9 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             env->NewFloatArray(0),
             env->NewFloatArray(0),
             env->NewFloatArray(0),
-            makeStr("")
+            makeStr(""),
+            env->NewDoubleArray(0),
+            env->NewIntArray(0)
         );
     }
 
@@ -127,17 +129,23 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         decoded.metadata.containerBits
     );
 
-    if (bitStats.isFake24Bit && cutoff.verdict == qaudio::ForensicVerdict::TRUE_HIRES) {
-        cutoff.verdict = qaudio::ForensicVerdict::FAKE_24BIT;
-        cutoff.explanation += " However, lower 8 bits are inactive (16-bit padded to 24-bit).";
+    if (decoded.metadata.isLosslessCodec) {
+        if (bitStats.isFake24Bit && cutoff.verdict == qaudio::ForensicVerdict::TRUE_HIRES) {
+            cutoff.verdict = qaudio::ForensicVerdict::FAKE_24BIT;
+            cutoff.explanation += " However, lower 8 bits are inactive (16-bit padded to 24-bit).";
+        }
+        cutoff.confidenceDetails +=
+            "PCM Bit Activity\t" +
+            std::to_string(bitStats.effectiveBits) + "/" + std::to_string(decoded.metadata.containerBits) +
+            "-bit\t" +
+            (bitStats.isFake24Bit
+                ? "Lower 8 LSBs inactive (zero-padded 16-bit); overrides TRUE HI-RES to FAKE 24-BIT."
+                : "LSB entropy checked alongside spectral ceiling.");
+    } else {
+        cutoff.confidenceDetails +=
+            "PCM Bit Activity\tN/A (lossy)\tLossy codec has no native PCM bit depth; decoder outputs " +
+            decoded.metadata.decodedSampleFormat + ".";
     }
-    cutoff.confidenceDetails +=
-        "PCM Bit Activity\t" +
-        std::to_string(bitStats.effectiveBits) + "/" + std::to_string(decoded.metadata.containerBits) +
-        "-bit\t" +
-        (bitStats.isFake24Bit
-            ? "Lower 8 LSBs inactive (zero-padded 16-bit); overrides TRUE HI-RES to FAKE 24-BIT."
-            : "LSB entropy checked alongside spectral ceiling.");
 
     auto toFloatArray = [&](const std::vector<float>& vec) {
         jfloatArray arr = env->NewFloatArray(static_cast<jsize>(vec.size()));
@@ -149,6 +157,41 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
 
     const auto& l = decoded.loudness;
     const auto& st = decoded.stereo;
+
+    const jdouble extStatsVals[18] = {
+        l.samplePeakSec,
+        l.truePeakSec,
+        static_cast<jdouble>(l.maxMomentaryLufs),
+        l.maxMomentarySec,
+        l.maxShortTermSec,
+        static_cast<jdouble>(l.dcOffsetPct),
+        static_cast<jdouble>(l.ch1DcOffsetPct),
+        static_cast<jdouble>(l.ch2DcOffsetPct),
+        l.firstClipSec,
+        l.longestClipSec,
+        l.leadingSilenceSec,
+        l.trailingSilenceSec,
+        l.longestGapSec,
+        l.longestGapStartSec,
+        static_cast<jdouble>(l.bandSubsonicDb),
+        static_cast<jdouble>(l.bandBassDb),
+        static_cast<jdouble>(l.bandMidDb),
+        static_cast<jdouble>(l.bandTrebleDb)
+    };
+    jdoubleArray extStatsArr = env->NewDoubleArray(18);
+    env->SetDoubleArrayRegion(extStatsArr, 0, 18, extStatsVals);
+
+    const jint extCountVals[7] = {
+        l.strictOverSamples,
+        l.clipEvents,
+        l.longestClipSamples,
+        l.flatTopEvents,
+        l.flatTopSamples,
+        l.intersampleOvers,
+        l.internalGapCount
+    };
+    jintArray extCountArr = env->NewIntArray(7);
+    env->SetIntArrayRegion(extCountArr, 0, 7, extCountVals);
 
     jobjectArray tagArr = env->NewObjectArray(
         isSummary ? 0 : static_cast<jsize>(decoded.metadata.metadataTags.size()),
@@ -226,7 +269,9 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         isSummary ? emptyFloats() : toFloatArray(l.momentaryLufsTimeline),
         isSummary ? emptyFloats() : toFloatArray(l.blockPeakDbfsTimeline),
         isSummary ? emptyFloats() : toFloatArray(decoded.liveBitActivitySlices),
-        makeStr(isSummary ? "" : cutoff.confidenceDetails)
+        makeStr(isSummary ? "" : cutoff.confidenceDetails),
+        extStatsArr,
+        extCountArr
     );
 }
 

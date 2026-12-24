@@ -94,10 +94,10 @@ fun BitDepthView(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (isLive) {
-                        "LIVE PCM Bit-Activity (${result.effectiveBits}/${result.containerBits}-bit)"
-                    } else {
-                        "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)"
+                    text = when {
+                        !result.isLosslessCodec -> "Decoder Float Activity (${result.decodedSampleFormat.ifBlank { "fltp" }} — lossy codec)"
+                        isLive -> "LIVE PCM Bit-Activity (${result.effectiveBits}/${result.containerBits}-bit)"
+                        else -> "PCM Bit-Activity (${result.effectiveBits}-bit active / ${result.containerBits}-bit container)"
                     },
                     style = MaterialTheme.typography.titleSmall,
                     color = QAudioColors.TextPrimary,
@@ -108,6 +108,14 @@ fun BitDepthView(
                     style = MaterialTheme.typography.labelSmall,
                     color = QAudioColors.TextSecondary,
                     modifier = Modifier.padding(start = 6.dp)
+                )
+            }
+            if (!result.isLosslessCodec) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "Lossy codecs (${result.friendlyCodecName}) do not have a fixed PCM bit depth. Bars below show decoded float output entropy, not source bit depth.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = QAudioColors.StatusWarning
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
@@ -454,7 +462,8 @@ fun MetadataPanel(
                     style = MaterialTheme.typography.titleSmall,
                     color = QAudioColors.TextPrimary
                 )
-                MetaRow("Codec / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}")
+                MetaRow("Codec", result.friendlyCodecName)
+                MetaRow("Stream / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}")
                 MetaRow("Decoded Format", result.decodedSampleFormat.ifBlank { "unknown" })
                 MetaRow(
                     "Sample Rate / Nyquist",
@@ -465,13 +474,37 @@ fun MetadataPanel(
                         (result.sampleRate / 2f) / 1000f
                     )
                 )
-                MetaRow("Bit Depth", "${result.containerBits}-bit (eff ${result.effectiveBits}-bit)")
+                MetaRow(
+                    "Bit Depth",
+                    if (result.isLosslessCodec) "${result.containerBits}-bit (eff ${result.effectiveBits}-bit)"
+                    else "— (lossy)"
+                )
                 MetaRow("Channels", if (result.channels == 2) "2 (Stereo)" else "${result.channels}")
                 MetaRow("Duration", formatDuration(result.durationSeconds))
                 MetaRow("File Size", formatFileSizeCompact(result.fileSizeBytes))
                 MetaRow("Total Samples", formatSampleCount(result.totalSamples))
                 MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless")
                 MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" })
+                if (result.hasExtendedStats) {
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Silence & Gaps (−60 dBFS)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = dynTheme.accent,
+                        modifier = Modifier.glossaryTrigger("silence_gaps")
+                    )
+                    MetaRow("Leading Silence", String.format(Locale.US, "%.2f s", result.leadingSilenceSec))
+                    MetaRow("Trailing Silence", String.format(Locale.US, "%.2f s", result.trailingSilenceSec))
+                    val gapText = if (result.internalGapCount > 0) {
+                        val at = if (result.longestGapStartSec >= 0.0) {
+                            " @ ${formatPreciseTime(result.longestGapStartSec)}"
+                        } else ""
+                        String.format(Locale.US, "%d (max %.2f s%s)", result.internalGapCount, result.longestGapSec, at)
+                    } else {
+                        "None"
+                    }
+                    MetaRow("Internal Gaps (≥ 0.5 s)", gapText)
+                }
             }
         }
 
@@ -580,5 +613,88 @@ private fun MetaRow(label: String, value: String) {
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = QAudioColors.TextSecondary)
         Text(value, style = MonoReadoutStyle, color = QAudioColors.TextPrimary)
+    }
+}
+
+@Composable
+fun FrequencyBandSummaryCard(
+    result: NativeAnalysisResult,
+    modifier: Modifier = Modifier
+) {
+    if (!result.hasExtendedStats) return
+    val dynTheme = LocalDynamicLabTheme.current
+    val bands = listOf(
+        Triple("Subsonic", "<30 Hz", result.bandSubsonicDb),
+        Triple("Bass", "30–250 Hz", result.bandBassDb),
+        Triple("Mid", "250–4k Hz", result.bandMidDb),
+        Triple("Treble", ">4k Hz", result.bandTrebleDb)
+    )
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glossaryTrigger("band_energy")
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Relative Band Energy",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QAudioColors.TextPrimary
+                )
+                Text(
+                    text = "share of total dB ?",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = QAudioColors.TextSecondary
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                bands.forEach { (label, range, db) ->
+                    val frac = ((db + 40f) / 40f).coerceIn(0.03f, 1f)
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
+                        Text(
+                            text = if (db <= -119f) "—" else String.format(Locale.US, "%.1f dB", db),
+                            style = MonoReadoutStyle,
+                            fontSize = 11.sp,
+                            color = QAudioColors.TextPrimary
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(QAudioColors.ViewportBlack)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(frac)
+                                    .fillMaxHeight()
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(dynTheme.accent)
+                            )
+                        }
+                        Text(range, fontSize = 9.sp, color = QAudioColors.TextSecondary)
+                    }
+                }
+            }
+        }
     }
 }

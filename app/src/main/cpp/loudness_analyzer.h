@@ -56,27 +56,109 @@ private:
     std::vector<double> drRmsListR_;
     std::vector<float> drPeakListR_;
 
-    // Overall peak / true peak / RMS / clipping
+    struct ClipChannelState {
+        // Consecutive same-polarity ceiling run (|x| >= 0.9999f)
+        int32_t runLen = 0;
+        int8_t runSign = 0;
+        uint64_t runStartFrame = 0;
+
+        // Consecutive same-polarity flat-top run (|x| >= 0.98f, |dx| <= 0.0005f)
+        int32_t flatLen = 0;
+        int8_t flatSign = 0;
+        float prevSample = 0.0f;
+        bool hasPrev = false;
+
+        void finalize(
+            int32_t& clipEvents,
+            int32_t& longestClipSamples,
+            uint64_t& longestClipStartFrame,
+            bool& hasFirstClip,
+            uint64_t& firstClipFrame,
+            int32_t& flatTopEvents,
+            int32_t& flatTopSamples
+        ) {
+            if (runLen >= 2) {
+                clipEvents++;
+                if (!hasFirstClip || runStartFrame < firstClipFrame) {
+                    firstClipFrame = runStartFrame;
+                    hasFirstClip = true;
+                }
+                if (runLen > longestClipSamples) {
+                    longestClipSamples = runLen;
+                    longestClipStartFrame = runStartFrame;
+                }
+            }
+            runLen = 0;
+            runSign = 0;
+            if (flatLen >= 3) {
+                flatTopEvents++;
+                flatTopSamples += flatLen;
+            }
+            flatLen = 0;
+            flatSign = 0;
+        }
+    };
+
+    static constexpr int kTpTaps = 16;
+
+    // Overall peak / true peak / RMS / clipping / DC / silence / band energy
     double totalSqSum_ = 0.0;
+    double totalSumL_ = 0.0;
+    double totalSumR_ = 0.0;
     uint64_t totalSampleCount_ = 0;
     double totalSqSumL_ = 0.0;
     double totalSqSumR_ = 0.0;
     uint64_t totalFrames_ = 0;
     float maxSamplePeak_ = 0.0f;
+    uint64_t maxSamplePeakFrame_ = 0;
     float maxSamplePeakL_ = 0.0f;
     float maxSamplePeakR_ = 0.0f;
     float maxTruePeak_ = 0.0f;
+    uint64_t maxTruePeakFrame_ = 0;
     int32_t clippedSamples_ = 0;
     int32_t clippedSamplesL_ = 0;
     int32_t clippedSamplesR_ = 0;
+    int32_t strictOverSamples_ = 0;
+    int32_t clipEvents_ = 0;
+    bool hasFirstClip_ = false;
+    uint64_t firstClipFrame_ = 0;
+    int32_t longestClipSamples_ = 0;
+    uint64_t longestClipStartFrame_ = 0;
+    int32_t flatTopEvents_ = 0;
+    int32_t flatTopSamples_ = 0;
+    int32_t intersampleOvers_ = 0;
+    ClipChannelState clipStateL_;
+    ClipChannelState clipStateR_;
 
-    // 4-sample history per channel for 4x cubic True Peak oversampling
-    float histL_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
-    float histR_[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    // Silence & internal gap tracking (-60 dBFS = 0.001f, internal gaps >= 0.5 s)
+    bool seenActive_ = false;
+    uint64_t firstActiveFrame_ = 0;
+    uint64_t lastActiveFrame_ = 0;
+    bool inSilenceRun_ = false;
+    uint64_t curSilenceStartFrame_ = 0;
+    uint64_t curSilenceLen_ = 0;
+    int32_t internalGapCount_ = 0;
+    uint64_t longestGapLen_ = 0;
+    uint64_t longestGapStartFrame_ = 0;
+
+    // 4-band energy-conserving biquad crossover filters (30 Hz, 250 Hz, 4000 Hz)
+    Biquad lp30L_, lp30R_, lp250L_, lp250R_, lp4kL_, lp4kR_;
+    double bandSqSub_ = 0.0;
+    double bandSqBass_ = 0.0;
+    double bandSqMid_ = 0.0;
+    double bandSqTreble_ = 0.0;
+
+    // 16-tap circular history per channel for 64-tap 4x polyphase FIR True Peak
+    float histL_[kTpTaps] = {};
+    float histR_[kTpTaps] = {};
+    int histPosL_ = 0;
+    int histPosR_ = 0;
 
     void initKWeightingFilters();
-    static float cubicInterpolate(float y0, float y1, float y2, float y3, float t);
-    void updateTruePeak(float sample, float hist[4]);
+    void initBandSplitFilters();
+    void updateTruePeak(float sample, float hist[kTpTaps], int& histPos, uint64_t frameIdx);
+    void updateClipState(float sample, ClipChannelState& state, uint64_t frameIdx);
+    static Biquad makeLowpass(double fs, double fc, double q);
     static int32_t computeDrScore(
         const std::vector<double>& rmsList,
         const std::vector<float>& peakList,

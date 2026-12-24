@@ -70,10 +70,54 @@ class NativeAnalysisResult(
     val momentaryLufsTimeline: FloatArray = FloatArray(0),
     val blockPeakDbfsTimeline: FloatArray = FloatArray(0),
     val liveBitActivitySlices: FloatArray = FloatArray(0),
-    val confidenceDetails: String = ""
+    val confidenceDetails: String = "",
+    val extendedStats: DoubleArray = DoubleArray(0),
+    val extendedCounts: IntArray = IntArray(0)
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)
+
+    // Extended DSP timestamps & metrics (populated from C++ LoudnessStats)
+    val samplePeakSec: Double get() = extendedStats.getOrElse(0) { 0.0 }
+    val truePeakSec: Double get() = extendedStats.getOrElse(1) { 0.0 }
+    val maxMomentaryLufs: Float get() = extendedStats.getOrElse(2) { integratedLufs.toDouble() }.toFloat()
+    val maxMomentarySec: Double get() = extendedStats.getOrElse(3) { 0.0 }
+    val maxShortTermSec: Double get() = extendedStats.getOrElse(4) { 0.0 }
+    val dcOffsetPct: Float get() = extendedStats.getOrElse(5) { 0.0 }.toFloat()
+    val ch1DcOffsetPct: Float get() = extendedStats.getOrElse(6) { 0.0 }.toFloat()
+    val ch2DcOffsetPct: Float get() = extendedStats.getOrElse(7) { 0.0 }.toFloat()
+    val firstClipSec: Double get() = extendedStats.getOrElse(8) { -1.0 }
+    val longestClipSec: Double get() = extendedStats.getOrElse(9) { -1.0 }
+    val leadingSilenceSec: Double get() = extendedStats.getOrElse(10) { 0.0 }
+    val trailingSilenceSec: Double get() = extendedStats.getOrElse(11) { 0.0 }
+    val longestGapSec: Double get() = extendedStats.getOrElse(12) { 0.0 }
+    val longestGapStartSec: Double get() = extendedStats.getOrElse(13) { -1.0 }
+    val bandSubsonicDb: Float get() = extendedStats.getOrElse(14) { -120.0 }.toFloat()
+    val bandBassDb: Float get() = extendedStats.getOrElse(15) { -120.0 }.toFloat()
+    val bandMidDb: Float get() = extendedStats.getOrElse(16) { -120.0 }.toFloat()
+    val bandTrebleDb: Float get() = extendedStats.getOrElse(17) { -120.0 }.toFloat()
+    val hasExtendedStats: Boolean get() = extendedStats.size >= 18
+
+    val strictOverSamples: Int get() = extendedCounts.getOrElse(0) { 0 }
+    val clipEvents: Int get() = extendedCounts.getOrElse(1) { 0 }
+    val longestClipSamples: Int get() = extendedCounts.getOrElse(2) { 0 }
+    val flatTopEvents: Int get() = extendedCounts.getOrElse(3) { 0 }
+    val flatTopSamples: Int get() = extendedCounts.getOrElse(4) { 0 }
+    val intersampleOvers: Int get() = extendedCounts.getOrElse(5) { 0 }
+    val internalGapCount: Int get() = extendedCounts.getOrElse(6) { 0 }
+
+    // Derived loudness & ReplayGain 2.0 (-18 LUFS reference) metrics
+    val plrDb: Float get() = truePeakDbtp - integratedLufs
+    val suggestedTrackGainDb: Float get() = -18.0f - integratedLufs
+    val headroomDb: Float get() = -1.0f - truePeakDbtp
+    val afterSuggestedGainDbtp: Float get() = truePeakDbtp + suggestedTrackGainDb
+    val tagTrackGainDb: Float?
+        get() = parseReplayGainTagDb(embeddedTags)
+    val afterTagGainDbtp: Float?
+        get() = tagTrackGainDb?.let { truePeakDbtp + it }
+
+    val friendlyCodecName: String
+        get() = formatFriendlyCodec(codecName, isLosslessCodec)
 
     val confidenceFactorRows: List<Triple<String, String, String>>
         get() = confidenceDetails
@@ -91,6 +135,41 @@ class NativeAnalysisResult(
             if (sep <= 0) null
             else entry.substring(0, sep) to entry.substring(sep + 1)
         }
+}
+
+fun formatFriendlyCodec(rawCodec: String, isLossless: Boolean): String {
+    val c = rawCodec.trim().lowercase()
+    val name = when {
+        c.startsWith("mp3") -> "MP3"
+        c == "flac" -> "FLAC"
+        c == "alac" -> "ALAC"
+        c == "aac" -> "AAC"
+        c == "opus" -> "Opus"
+        c == "vorbis" -> "Vorbis"
+        c == "ape" -> "APE"
+        c == "wavpack" -> "WavPack"
+        c.startsWith("dsd_") -> "DSD"
+        c.startsWith("pcm_") -> "PCM"
+        c.isBlank() -> "Unknown"
+        else -> rawCodec.uppercase()
+    }
+    return if (isLossless) "$name · Lossless" else "$name · Lossy"
+}
+
+fun parseReplayGainTagDb(tags: List<Pair<String, String>>): Float? {
+    for ((key, value) in tags) {
+        val k = key.trim().lowercase()
+        if (k == "replaygain_track_gain" || k == "r128_track_gain") {
+            val num = Regex("""[+-]?\d+(?:\.\d+)?""").find(value)?.value?.toFloatOrNull() ?: continue
+            // R128_TRACK_GAIN is Q7.8 fixed-point (1/256 dB) with -23 LUFS reference (+5 dB vs RG2)
+            return if (k == "r128_track_gain" && value.none { it == '.' || it.lowercaseChar() == 'd' }) {
+                (num / 256.0f) + 5.0f
+            } else {
+                num
+            }
+        }
+    }
+    return null
 }
 
 enum class NullTestVerdict(val code: Int, val label: String) {

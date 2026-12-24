@@ -66,11 +66,35 @@ jobs:
         with:
           gradle-version: 8.10.2
 
-      - name: Build & test debug APK
+      - name: Build & test APK (signed release when secrets are set)
+        env:
+          QAUDIO_KEYSTORE_BASE64: ${{ secrets.QAUDIO_KEYSTORE_BASE64 }}
+          QAUDIO_KEYSTORE_PASSWORD: ${{ secrets.QAUDIO_KEYSTORE_PASSWORD }}
+          QAUDIO_KEY_ALIAS: ${{ secrets.QAUDIO_KEY_ALIAS }}
+          QAUDIO_KEY_PASSWORD: ${{ secrets.QAUDIO_KEY_PASSWORD }}
         run: |
-          gradle testDebugUnitTest assembleDebug --no-daemon
+          if [ -n "$QAUDIO_KEYSTORE_BASE64" ] && [ -n "$QAUDIO_KEYSTORE_PASSWORD" ] && [ -n "$QAUDIO_KEY_ALIAS" ] && [ -n "$QAUDIO_KEY_PASSWORD" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/qaudio-release.jks"
+            printf '%s' "$QAUDIO_KEYSTORE_BASE64" | base64 -d > "$KEYSTORE_FILE"
+            export QAUDIO_KEYSTORE_PATH="$KEYSTORE_FILE"
+            echo "HAS_RELEASE_APK=true" >> "$GITHUB_ENV"
+            trap 'rm -f "$KEYSTORE_FILE"' EXIT
+            gradle testDebugUnitTest assembleRelease --no-daemon
+          else
+            echo "HAS_RELEASE_APK=false" >> "$GITHUB_ENV"
+            echo "Release signing secrets not configured; building debug APK."
+            gradle testDebugUnitTest assembleDebug --no-daemon
+          fi
+
+      - name: Upload Release APK
+        if: env.HAS_RELEASE_APK == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: Q-Audio-release-apk
+          path: app/build/outputs/apk/release/*.apk
 
       - name: Upload Debug APK
+        if: env.HAS_RELEASE_APK != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: Q-Audio-debug-apk

@@ -67,14 +67,44 @@ struct SpectrogramData {
 
 struct LoudnessStats {
     float integratedLufs = -70.0f;
+    float maxMomentaryLufs = -70.0f;
+    double maxMomentarySec = 0.0;
     float maxShortTermLufs = -70.0f;
+    double maxShortTermSec = 0.0;
     float loudnessRangeLu = 0.0f;
     float truePeakDbtp = -120.0f;
+    double truePeakSec = 0.0;
     float samplePeakDbfs = -120.0f;
+    double samplePeakSec = 0.0;
     float rmsDbfs = -120.0f;
     float crestFactorDb = 0.0f;
     int32_t drScore = 0;
-    int32_t clippedSamples = 0;
+    // Clipping & over tiers
+    int32_t clippedSamples = 0;      // Near-full-scale ceiling samples (|x| >= 0.9999f)
+    int32_t strictOverSamples = 0;   // Float overs strictly > 1.0f (0.0 dBFS)
+    int32_t clipEvents = 0;          // Consecutive same-polarity runs >= 2 samples at >= 0.9999f
+    double firstClipSec = -1.0;      // -1.0 when none
+    int32_t longestClipSamples = 0;
+    double longestClipSec = -1.0;
+    int32_t flatTopEvents = 0;       // Consecutive same-polarity runs >= 3 flat samples near ceiling
+    int32_t flatTopSamples = 0;
+    int32_t intersampleOvers = 0;    // 4x reconstructed inter-sample points > 1.0f (0.0 dBTP)
+    // DC offset (%)
+    float dcOffsetPct = 0.0f;
+    float ch1DcOffsetPct = 0.0f;
+    float ch2DcOffsetPct = 0.0f;
+    // Silence & internal gap detection (-60 dBFS threshold, gaps >= 0.5 s)
+    double leadingSilenceSec = 0.0;
+    double trailingSilenceSec = 0.0;
+    int32_t internalGapCount = 0;
+    double longestGapSec = 0.0;
+    double longestGapStartSec = -1.0;
+    // Relative frequency band energy share (dB, summing to 0 dB total energy)
+    float bandSubsonicDb = -120.0f;  // < 30 Hz
+    float bandBassDb = -120.0f;      // 30 - 250 Hz
+    float bandMidDb = -120.0f;       // 250 - 4000 Hz
+    float bandTrebleDb = -120.0f;    // > 4000 Hz
+    // Per-channel stats
     float ch1PeakDbfs = -120.0f;
     float ch1RmsDbfs = -120.0f;
     int32_t ch1DrScore = 0;

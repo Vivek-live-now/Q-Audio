@@ -116,19 +116,19 @@ object ForensicGlossaryCatalog {
             key = "true_bits",
             title = "True Bit Depth (LSB Activity)",
             category = "Quantization Forensics",
-            meaning = "Counts how many PCM quantization bits actually carry real signal/noise entropy. Zero-padded 24-bit files have dead lowest 8 bits because the audio originally came from 16-bit CD.",
+            meaning = "Counts how many PCM quantization bits actually carry real signal/noise entropy. Zero-padded 24-bit files have dead lowest 8 bits because the audio originally came from 16-bit CD. Lossy codecs (MP3/AAC/Opus) have no native PCM bit depth.",
             targets = "Genuine 24-bit: 20–24 active bits • Clean 16-bit CD: 16/16 bits • Fake 24-bit: 16/24 bits",
             liveInsight = { res, _ ->
                 res?.let {
-                    if (it.isFake24Bit) {
-                        "Detected ${it.effectiveBits} active bits inside a ${it.containerBits}-bit container — lower bits are zero-padded."
-                    } else {
-                        "${it.effectiveBits} active bits inside a ${it.containerBits}-bit container with normal LSB entropy."
+                    when {
+                        !it.isLosslessCodec -> "Lossy codec (${it.friendlyCodecName}) — no fixed PCM bit depth; decoder outputs ${it.decodedSampleFormat}."
+                        it.isFake24Bit -> "Detected ${it.effectiveBits} active bits inside a ${it.containerBits}-bit container — lower bits are zero-padded."
+                        else -> "${it.effectiveBits} active bits inside a ${it.containerBits}-bit container with normal LSB entropy."
                     }
                 }
             },
             gaugeSpec = { res, _ ->
-                res?.let {
+                res?.takeIf { it.isLosslessCodec }?.let {
                     val maxB = it.containerBits.coerceAtLeast(16).toFloat()
                     GlossaryGaugeSpec(
                         minLabel = "0 bit",
@@ -205,7 +205,7 @@ object ForensicGlossaryCatalog {
             key = "true_peak",
             title = "True Peak (dBTP)",
             category = "Headroom & Clipping",
-            meaning = "Measures analog peaks BETWEEN digital samples via 4× oversampling. A track hitting 0.00 dBFS digitally can still overshoot +0.5 dBTP inside your DAC reconstruction filter.",
+            meaning = "Estimates analog peaks BETWEEN digital samples via a 64-tap 4× oversampling Kaiser polyphase FIR filter. A track hitting 0.00 dBFS digitally can still overshoot inside your DAC reconstruction filter. Note: >0 dBTP indicates inter-sample overs, not proof that the original master was hard-clipped.",
             targets = "Ideal: <= -1.0 dBTP • Safe: <= 0.0 dBTP • Inter-sample Overs: > 0.0 dBTP",
             liveInsight = { res, _ ->
                 res?.let {
@@ -280,13 +280,93 @@ object ForensicGlossaryCatalog {
         ),
         GlossaryEntry(
             key = "clipped_samples",
-            title = "Clipped Samples",
+            title = "Near-FS Samples & Clip Runs",
             category = "Headroom & Clipping",
-            meaning = "Count of raw PCM samples hitting >= -0.001 dBFS ceiling. Flat-topped digital clipping injects harsh odd-order distortion.",
-            targets = "Clean Master: 0 clips • Minor Peaks: <50 • Heavy Clipping: >200",
+            meaning = "Separates isolated near-full-scale touches (|x| ≥ 0.9999 / −0.0009 dBFS) from consecutive same-polarity runs (≥ 2 samples). Float-decoded lossy audio (MP3/AAC) can exceed 1.0 (+dBFS) via MDCT overshoot, so strict >0 dBFS overs are shown separately.",
+            targets = "Clean Master: 0 runs • Isolated peaks: minor • Sustained consecutive runs: audible distortion risk",
             liveInsight = { res, _ ->
                 res?.let {
-                    "Total: ${it.clippedSamples} clips (Ch 1: ${it.ch1ClippedSamples}, Ch 2: ${it.ch2ClippedSamples})."
+                    "Near-FS: ${it.clippedSamples} smp (${it.strictOverSamples} > 0 dBFS) • ${it.clipEvents} consecutive runs (longest ${it.longestClipSamples} smp)."
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "flat_top",
+            title = "Flat-Top Clipping Events",
+            category = "Headroom & Clipping",
+            meaning = "Detects ≥ 3 consecutive same-polarity samples near full scale (|x| ≥ 0.98 / −0.18 dBFS) whose step difference is tiny (|Δx| ≤ 0.0005). Catches true hard-clipped peaks even if a master was later turned down slightly below 0 dBFS. Note: lossy re-encoding can round off originally flat tops.",
+            targets = "Clean Master: None • Hard-limited / clipped PCM master: multiple flat-top events",
+            liveInsight = { res, _ ->
+                res?.let {
+                    if (it.flatTopEvents > 0) "${it.flatTopEvents} flat-top events (${it.flatTopSamples} samples)."
+                    else "No sustained flat-top runs detected."
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "intersample_overs",
+            title = "Intersample Overs (> 0 dBTP)",
+            category = "Headroom & Clipping",
+            meaning = "Counts reconstructed inter-sample points from the 4× Kaiser FIR filter exceeding 0.0 dBTP while discrete samples remain ≤ 0 dBFS. Signals potential DAC reconstruction clipping rather than proof of hard mastering clips.",
+            targets = "Clean Headroom: 0 overs • Loud modern masters often trigger hundreds–thousands",
+            liveInsight = { res, _ ->
+                res?.let { "${it.intersampleOvers} reconstructed inter-sample points exceed 0 dBTP." }
+            }
+        ),
+        GlossaryEntry(
+            key = "plr",
+            title = "PLR (Peak-to-Loudness Ratio)",
+            category = "Loudness & Dynamics",
+            meaning = "Difference between True Peak (dBTP) and Integrated Loudness (LUFS). Measures macro dynamic breathing room relative to perceived volume.",
+            targets = "Very Dynamic: ≥ 14 dB • Balanced: 10–13 dB • Heavily Limited: < 9 dB",
+            liveInsight = { res, _ ->
+                res?.let { String.format(Locale.US, "PLR %.1f dB (True Peak %+.2f − Integrated %.1f).", it.plrDb, it.truePeakDbtp, it.integratedLufs) }
+            }
+        ),
+        GlossaryEntry(
+            key = "dc_offset",
+            title = "DC Offset (%)",
+            category = "Signal Integrity",
+            meaning = "Mean sample value across the track as a percentage of full scale. A non-zero DC bias shifts the waveform off-center, wasting headroom and risking pops on edits or filters.",
+            targets = "Clean: within ±0.05% • Noticeable bias: > ±0.2%",
+            liveInsight = { res, _ ->
+                res?.let { String.format(Locale.US, "Overall %+.4f%% (Ch 1 %+.4f%%, Ch 2 %+.4f%%).", it.dcOffsetPct, it.ch1DcOffsetPct, it.ch2DcOffsetPct) }
+            }
+        ),
+        GlossaryEntry(
+            key = "replay_gain",
+            title = "ReplayGain 2.0 & Headroom",
+            category = "Loudness Standards",
+            meaning = "Suggested Track Gain normalizes perceived loudness to −18.0 LUFS (ReplayGain 2.0). Headroom shows remaining space below −1.0 dBTP before applying gain; 'After Gain' projects the resulting True Peak.",
+            targets = "After Gain <= −1.0 dBTP: safe DAC headroom • Negative Headroom: true peak exceeds −1.0 dBTP",
+            liveInsight = { res, _ ->
+                res?.let {
+                    val tag = it.tagTrackGainDb?.let { g -> String.format(Locale.US, "%+.2f dB", g) } ?: "No tag"
+                    String.format(Locale.US, "Suggested %+.2f dB (post %+.2f dBTP) • Tag: %s.", it.suggestedTrackGainDb, it.afterSuggestedGainDbtp, tag)
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "silence_gaps",
+            title = "Leading/Trailing Silence & Gaps",
+            category = "Signal Integrity",
+            meaning = "Measures continuous silence below −60 dBFS before the track starts, after it ends, and any internal dropouts lasting ≥ 0.5 s between first and last active audio.",
+            targets = "Clean master: minimal leading silence, no unintended internal gaps",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Lead %.2f s • Trail %.2f s • Internal gaps: %d.", it.leadingSilenceSec, it.trailingSilenceSec, it.internalGapCount)
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "band_energy",
+            title = "Relative Frequency Band Balance",
+            category = "Frequency Forensics",
+            meaning = "Splits the track using energy-conserving crossover filters into Subsonic (<30 Hz), Bass (30–250 Hz), Mid (250–4000 Hz), and Treble (>4000 Hz). Values show each band's share of total energy in dB (all 4 sum to 0 dB).",
+            targets = "Subsonic < −20 dB typically • Balanced mixes anchor power in Bass & Mid",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Sub %.1f • Bass %.1f • Mid %.1f • Treble %.1f dB.", it.bandSubsonicDb, it.bandBassDb, it.bandMidDb, it.bandTrebleDb)
                 }
             }
         ),

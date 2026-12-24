@@ -251,16 +251,163 @@ fun LoudnessView(
             colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
         ) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                LoudnessRow("Max Short-Term (3s)", String.format(Locale.US, "%.1f LUFS", result.maxShortTermLufs), glossaryKey = "lufs")
+                LoudnessRow(
+                    label = "Max Momentary (400 ms)",
+                    value = formatTimedMetric(
+                        String.format(Locale.US, "%.1f LUFS", result.maxMomentaryLufs),
+                        result.maxMomentarySec,
+                        showTime = result.hasExtendedStats
+                    ),
+                    glossaryKey = "lufs"
+                )
+                LoudnessRow(
+                    label = "Max Short-Term (3 s)",
+                    value = formatTimedMetric(
+                        String.format(Locale.US, "%.1f LUFS", result.maxShortTermLufs),
+                        result.maxShortTermSec,
+                        showTime = result.hasExtendedStats
+                    ),
+                    glossaryKey = "lufs"
+                )
                 LoudnessRow("Loudness Range (LRA)", String.format(Locale.US, "%.1f LU", result.loudnessRangeLu), glossaryKey = "lra")
-                LoudnessRow("Sample Peak", String.format(Locale.US, "%.2f dBFS", result.samplePeakDbfs), glossaryKey = "sample_peak")
+                LoudnessRow("PLR (Peak-to-Loudness)", String.format(Locale.US, "%.1f dB", result.plrDb), glossaryKey = "plr")
+                LoudnessRow(
+                    label = "Sample Peak",
+                    value = formatTimedMetric(
+                        String.format(Locale.US, "%.2f dBFS", result.samplePeakDbfs),
+                        result.samplePeakSec,
+                        showTime = result.hasExtendedStats
+                    ),
+                    glossaryKey = "sample_peak"
+                )
+                LoudnessRow(
+                    label = "True Peak (4× FIR)",
+                    value = formatTimedMetric(
+                        String.format(Locale.US, "%+.2f dBTP", result.truePeakDbtp),
+                        result.truePeakSec,
+                        showTime = result.hasExtendedStats
+                    ),
+                    valueColor = tpColor,
+                    glossaryKey = "true_peak"
+                )
                 LoudnessRow("Average RMS", String.format(Locale.US, "%.2f dBFS", result.rmsDbfs), glossaryKey = "sample_peak")
                 LoudnessRow("Crest Factor", String.format(Locale.US, "%.1f dB", result.crestFactorDb), glossaryKey = "crest_factor")
+                if (result.hasExtendedStats) {
+                    val dcColor = if (kotlin.math.abs(result.dcOffsetPct) > 0.1f) QAudioColors.StatusWarning else QAudioColors.LabTeal
+                    LoudnessRow(
+                        label = "DC Offset",
+                        value = String.format(Locale.US, "%+.4f%%", result.dcOffsetPct),
+                        valueColor = dcColor,
+                        glossaryKey = "dc_offset"
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = QAudioColors.GridLine
+                )
+                Text(
+                    text = "Headroom & Clipping Diagnostics",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = dynTheme.accent
+                )
+                val nearFsText = if (result.strictOverSamples > 0) {
+                    "${result.clippedSamples} (${result.strictOverSamples} > 0 dBFS)"
+                } else {
+                    "${result.clippedSamples}"
+                }
                 LoudnessRow(
-                    label = "Clipped Samples",
-                    value = "${result.clippedSamples}",
-                    valueColor = if (result.clippedSamples > 0) QAudioColors.StatusDanger else QAudioColors.LabTeal,
+                    label = "Near-FS Samples (≥ −0.001 dB)",
+                    value = nearFsText,
+                    valueColor = if (result.clippedSamples > 0) QAudioColors.StatusWarning else QAudioColors.LabTeal,
                     glossaryKey = "clipped_samples"
+                )
+                if (result.hasExtendedStats) {
+                    val runDetail = if (result.clipEvents > 0 && result.firstClipSec >= 0.0) {
+                        "${result.clipEvents} events · 1st ${formatPreciseTime(result.firstClipSec)}"
+                    } else {
+                        "0 events"
+                    }
+                    LoudnessRow(
+                        label = "Clip Runs (≥ 2 consec.)",
+                        value = runDetail,
+                        valueColor = if (result.clipEvents > 0) QAudioColors.StatusDanger else QAudioColors.LabTeal,
+                        glossaryKey = "clipped_samples"
+                    )
+                    if (result.longestClipSamples > 0) {
+                        LoudnessRow(
+                            label = "Longest Clip Run",
+                            value = formatTimedMetric(
+                                "${result.longestClipSamples} smp",
+                                result.longestClipSec,
+                                showTime = result.longestClipSec >= 0.0
+                            ),
+                            valueColor = QAudioColors.StatusDanger,
+                            glossaryKey = "clipped_samples"
+                        )
+                    }
+                    val flatText = if (result.flatTopEvents > 0) {
+                        "${result.flatTopEvents} events (${result.flatTopSamples} smp)"
+                    } else {
+                        "None"
+                    }
+                    LoudnessRow(
+                        label = "Flat-Top Events (≥ 3 flat)",
+                        value = flatText,
+                        valueColor = if (result.flatTopEvents > 0) QAudioColors.StatusDanger else QAudioColors.LabTeal,
+                        glossaryKey = "flat_top"
+                    )
+                    LoudnessRow(
+                        label = "Intersample Overs (> 0 dBTP)",
+                        value = "${result.intersampleOvers}",
+                        valueColor = if (result.intersampleOvers > 0) QAudioColors.StatusWarning else QAudioColors.LabTeal,
+                        glossaryKey = "intersample_overs"
+                    )
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    color = QAudioColors.GridLine
+                )
+                Text(
+                    text = "ReplayGain 2.0 & Headroom (−18 LUFS Ref)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = dynTheme.accent
+                )
+                val tagGain = result.tagTrackGainDb
+                val afterTag = result.afterTagGainDbtp
+                LoudnessRow(
+                    label = "Suggested Track Gain",
+                    value = String.format(Locale.US, "%+.2f dB", result.suggestedTrackGainDb),
+                    glossaryKey = "replay_gain"
+                )
+                LoudnessRow(
+                    label = "Tag Track Gain",
+                    value = tagGain?.let { String.format(Locale.US, "%+.2f dB", it) } ?: "No tag",
+                    valueColor = if (tagGain != null) QAudioColors.TextPrimary else QAudioColors.TextSecondary,
+                    glossaryKey = "replay_gain"
+                )
+                LoudnessRow(
+                    label = "Headroom (vs −1.0 dBTP)",
+                    value = String.format(Locale.US, "%+.2f dB", result.headroomDb),
+                    valueColor = if (result.headroomDb < 0f) QAudioColors.StatusDanger else QAudioColors.LabTeal,
+                    glossaryKey = "replay_gain"
+                )
+                LoudnessRow(
+                    label = "After Suggested Gain",
+                    value = String.format(Locale.US, "%+.2f dBTP", result.afterSuggestedGainDbtp),
+                    valueColor = if (result.afterSuggestedGainDbtp > 0f) QAudioColors.StatusDanger else QAudioColors.LabTeal,
+                    glossaryKey = "replay_gain"
+                )
+                LoudnessRow(
+                    label = "After Tag Gain",
+                    value = afterTag?.let { String.format(Locale.US, "%+.2f dBTP", it) } ?: "No tag",
+                    valueColor = when {
+                        afterTag == null -> QAudioColors.TextSecondary
+                        afterTag > 0f -> QAudioColors.StatusDanger
+                        else -> QAudioColors.LabTeal
+                    },
+                    glossaryKey = "replay_gain"
                 )
 
                 HorizontalDivider(
@@ -295,6 +442,17 @@ fun LoudnessView(
             }
         }
     }
+}
+
+internal fun formatPreciseTime(seconds: Double): String {
+    val safe = seconds.coerceAtLeast(0.0)
+    val mins = (safe / 60.0).toInt()
+    val rem = safe - (mins * 60.0)
+    return String.format(Locale.US, "%d:%04.1f", mins, rem)
+}
+
+private fun formatTimedMetric(value: String, seconds: Double, showTime: Boolean): String {
+    return if (showTime && seconds >= 0.0) "$value @ ${formatPreciseTime(seconds)}" else value
 }
 
 private fun formatChannelStat(peak: Float, rms: Float, dr: Int, clips: Int): String = buildString {

@@ -250,7 +250,7 @@ fun VerdictCard(
                 )
                 MetricCell(
                     label = "TRUE BITS",
-                    value = "${result.effectiveBits}/${result.containerBits}-bit",
+                    value = if (result.isLosslessCodec) "${result.effectiveBits}/${result.containerBits}-bit" else "— (Lossy)",
                     glossaryKey = "true_bits"
                 )
                 MetricCell(
@@ -260,7 +260,7 @@ fun VerdictCard(
                 )
                 MetricCell(
                     label = "CODEC",
-                    value = result.codecName.uppercase(Locale.US),
+                    value = result.friendlyCodecName.substringBefore(" · "),
                     glossaryKey = "codec"
                 )
             }
@@ -396,8 +396,12 @@ private fun ConfidenceBreakdownSheet(
                 ),
                 Triple(
                     "PCM Bit Activity",
-                    "${result.effectiveBits}/${result.containerBits}-bit",
-                    if (result.isFake24Bit) "Lower 8 LSBs inactive (padded 16-bit)." else "Active LSB entropy verified."
+                    if (result.isLosslessCodec) "${result.effectiveBits}/${result.containerBits}-bit" else "N/A (lossy)",
+                    when {
+                        !result.isLosslessCodec -> "Lossy codec has no native PCM bit depth."
+                        result.isFake24Bit -> "Lower 8 LSBs inactive (padded 16-bit)."
+                        else -> "Active LSB entropy verified."
+                    }
                 )
             )
         }

@@ -47,21 +47,26 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import com.qaudio.ui.components.LivePlaybackStrip
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -102,6 +107,7 @@ import com.qaudio.ui.InspectViewModel
 import com.qaudio.ui.components.BatchScanDialog
 import com.qaudio.ui.components.BitDepthView
 import com.qaudio.ui.components.ForensicGlossarySheet
+import com.qaudio.ui.components.FrequencyBandSummaryCard
 import com.qaudio.ui.components.LocalGlossaryOpener
 import com.qaudio.ui.components.LoudnessView
 import com.qaudio.ui.components.MetadataPanel
@@ -143,6 +149,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
 
     var selectedTab by remember { mutableIntStateOf(0) }
     var showLabSheet by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var isFullScreen by remember { mutableStateOf(false) }
     var activeGlossaryKey by remember { mutableStateOf<String?>(null) }
 
@@ -249,14 +256,24 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = String.format(
-                            Locale.US,
-                            "%s • %.1f kHz • %d/%d-bit",
-                            success.result.verdict.label,
-                            success.result.sampleRate / 1000f,
-                            success.result.effectiveBits,
-                            success.result.containerBits
-                        ),
+                        text = if (success.result.isLosslessCodec) {
+                            String.format(
+                                Locale.US,
+                                "%s • %.1f kHz • %d/%d-bit",
+                                success.result.verdict.label,
+                                success.result.sampleRate / 1000f,
+                                success.result.effectiveBits,
+                                success.result.containerBits
+                            )
+                        } else {
+                            String.format(
+                                Locale.US,
+                                "%s • %.1f kHz • %s",
+                                success.result.verdict.label,
+                                success.result.sampleRate / 1000f,
+                                success.result.friendlyCodecName
+                            )
+                        },
                         color = animatedTheme.accent,
                         style = MonoReadoutStyle,
                         fontSize = 11.sp
@@ -429,20 +446,6 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 )
                             }
                         }
-                        IconButton(onClick = { folderPicker.launch(null) }) {
-                            Icon(
-                                imageVector = Icons.Default.FolderOpen,
-                                contentDescription = "Audit Folder",
-                                tint = animatedTheme.secondaryAccent
-                            )
-                        }
-                        IconButton(onClick = { activeGlossaryKey = "cutoff" }) {
-                            Icon(
-                                imageVector = Icons.Default.HelpOutline,
-                                contentDescription = "Forensic Glossary",
-                                tint = QAudioColors.TextSecondary
-                            )
-                        }
                         IconButton(onClick = { showLabSheet = true }) {
                             Icon(
                                 imageVector = Icons.Default.Tune,
@@ -450,22 +453,67 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 tint = animatedTheme.accent
                             )
                         }
+                        Box {
+                            IconButton(onClick = { showOverflowMenu = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "More Actions",
+                                    tint = QAudioColors.TextPrimary
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Analyze Song") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.AudioFile,
+                                            contentDescription = null,
+                                            tint = animatedTheme.accent
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        picker.launch(arrayOf("audio/*", "*/*"))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Audit Folder") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.FolderOpen,
+                                            contentDescription = null,
+                                            tint = animatedTheme.secondaryAccent
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        folderPicker.launch(null)
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Forensic Glossary") },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.HelpOutline,
+                                            contentDescription = null,
+                                            tint = QAudioColors.TextSecondary
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        activeGlossaryKey = "cutoff"
+                                    }
+                                )
+                            }
+                        }
                     },
                     colors = TopAppBarDefaults.topAppBarColors(
                         containerColor = Color.Transparent
                     )
                 )
-            },
-            floatingActionButton = {
-                if (uiState !is InspectUiState.Success && uiState !is InspectUiState.Loading) {
-                    ExtendedFloatingActionButton(
-                        onClick = { picker.launch(arrayOf("audio/*", "*/*")) },
-                        icon = { Icon(Icons.Default.AudioFile, contentDescription = null) },
-                        text = { Text("Analyze File") },
-                        containerColor = animatedTheme.accent,
-                        contentColor = QAudioColors.SurfaceGraphite
-                    )
-                }
             }
         ) { innerPadding ->
             Box(
@@ -492,21 +540,51 @@ fun InspectScreen(viewModel: InspectViewModel) {
                 when (state) {
                     InspectUiState.Idle -> {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            Text(
-                                text = "Select one or more audio tracks",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = QAudioColors.TextPrimary
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "FLAC, WAV, DSD, ALAC, MP3 • Detects fake hi-res & padded 24-bit.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = QAudioColors.TextSecondary
-                            )
-                        }
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.padding(horizontal = 24.dp)
+                            ) {
+                                Text(
+                                    text = "Analyze a song to begin",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = QAudioColors.TextPrimary
+                                )
+                                Text(
+                                    text = "FLAC, WAV, DSD, ALAC, MP3 • Detects fake hi-res, padded 24-bit, loudness & clipping.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = QAudioColors.TextSecondary
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Button(
+                                    onClick = { picker.launch(arrayOf("audio/*", "*/*")) },
+                                    modifier = Modifier.fillMaxWidth(0.78f).height(48.dp),
+                                    shape = RoundedCornerShape(14.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = animatedTheme.accent,
+                                        contentColor = QAudioColors.SurfaceGraphite
+                                    )
+                                ) {
+                                    Icon(Icons.Default.AudioFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Analyze Song", fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { folderPicker.launch(null) },
+                                    modifier = Modifier.fillMaxWidth(0.78f).height(44.dp),
+                                    shape = RoundedCornerShape(14.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Default.FolderOpen,
+                                        contentDescription = null,
+                                        tint = animatedTheme.secondaryAccent,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Audit Folder", color = QAudioColors.TextPrimary)
+                                }
+                            }
                         }
                     }
 
@@ -665,13 +743,17 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
                                         isFullScreen = false
                                     )
+                                    FrequencyBandSummaryCard(result = state.result)
                                 }
-                                1 -> SpectrumRtaView(
-                                    result = state.result,
-                                    dbFloor = settings.dbFloor,
-                                    playbackProgress = playbackProgress,
-                                    isPlaying = isPlaying
-                                )
+                                1 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    SpectrumRtaView(
+                                        result = state.result,
+                                        dbFloor = settings.dbFloor,
+                                        playbackProgress = playbackProgress,
+                                        isPlaying = isPlaying
+                                    )
+                                    FrequencyBandSummaryCard(result = state.result)
+                                }
                                 2 -> LoudnessView(
                                     result = state.result,
                                     playbackProgress = playbackProgress,

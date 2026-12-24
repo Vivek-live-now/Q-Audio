@@ -8,6 +8,18 @@ namespace qaudio {
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
+constexpr float kNearFsThreshold = 0.9999f;     // ~ -0.00087 dBFS
+constexpr float kFlatTopFloor = 0.98f;          // ~ -0.18 dBFS
+constexpr float kFlatTopMaxDelta = 0.0005f;
+constexpr float kSilenceThreshold = 0.001f;     // -60 dBFS
+
+// 64-tap (4 phases x 16 taps) Kaiser-windowed sinc 4x polyphase FIR interpolator (beta=5.5, fc=0.125)
+constexpr float kTruePeakFir[4][16] = {
+    { -0.000362384f, 0.001572670f, -0.004111622f, 0.008733719f, -0.016609698f, 0.030113478f, -0.056339170f, 0.135027354f, 0.974116379f, -0.102922539f, 0.047700677f, -0.025975972f, 0.014241118f, -0.007329842f, 0.003315626f, -0.001169794f },
+    { -0.001384007f, 0.004968769f, -0.012160921f, 0.024959515f, -0.046637131f, 0.084429174f, -0.162708786f, 0.463425617f, 0.780168736f, -0.198258925f, 0.098347140f, -0.054114982f, 0.029368612f, -0.014738319f, 0.006362836f, -0.002027329f },
+    { -0.002027329f, 0.006362836f, -0.014738319f, 0.029368612f, -0.054114982f, 0.098347140f, -0.198258925f, 0.780168736f, 0.463425617f, -0.162708786f, 0.084429174f, -0.046637131f, 0.024959515f, -0.012160921f, 0.004968769f, -0.001384007f },
+    { -0.001169794f, 0.003315626f, -0.007329842f, 0.014241118f, -0.025975972f, 0.047700677f, -0.102922539f, 0.974116379f, 0.135027354f, -0.056339170f, 0.030113478f, -0.016609698f, 0.008733719f, -0.004111622f, 0.001572670f, -0.000362384f },
+};
 } // namespace
 
 void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
@@ -15,6 +27,7 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     channels_ = std::clamp(channels, 1, 2);
 
     initKWeightingFilters();
+    initBandSplitFilters();
 
     step100msSamples_ = std::max<size_t>(1, static_cast<size_t>(sampleRate_ * 0.1));
     curSubSamples_ = 0;
@@ -38,22 +51,75 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     drPeakListR_.clear();
 
     totalSqSum_ = 0.0;
+    totalSumL_ = 0.0;
+    totalSumR_ = 0.0;
     totalSampleCount_ = 0;
     totalSqSumL_ = 0.0;
     totalSqSumR_ = 0.0;
     totalFrames_ = 0;
     maxSamplePeak_ = 0.0f;
+    maxSamplePeakFrame_ = 0;
     maxSamplePeakL_ = 0.0f;
     maxSamplePeakR_ = 0.0f;
     maxTruePeak_ = 0.0f;
+    maxTruePeakFrame_ = 0;
     clippedSamples_ = 0;
     clippedSamplesL_ = 0;
     clippedSamplesR_ = 0;
+    strictOverSamples_ = 0;
+    clipEvents_ = 0;
+    hasFirstClip_ = false;
+    firstClipFrame_ = 0;
+    longestClipSamples_ = 0;
+    longestClipStartFrame_ = 0;
+    flatTopEvents_ = 0;
+    flatTopSamples_ = 0;
+    intersampleOvers_ = 0;
+    clipStateL_ = ClipChannelState{};
+    clipStateR_ = ClipChannelState{};
 
-    for (int i = 0; i < 4; ++i) {
+    seenActive_ = false;
+    firstActiveFrame_ = 0;
+    lastActiveFrame_ = 0;
+    inSilenceRun_ = false;
+    curSilenceStartFrame_ = 0;
+    curSilenceLen_ = 0;
+    internalGapCount_ = 0;
+    longestGapLen_ = 0;
+    longestGapStartFrame_ = 0;
+
+    bandSqSub_ = 0.0;
+    bandSqBass_ = 0.0;
+    bandSqMid_ = 0.0;
+    bandSqTreble_ = 0.0;
+
+    for (int i = 0; i < kTpTaps; ++i) {
         histL_[i] = 0.0f;
         histR_[i] = 0.0f;
     }
+    histPosL_ = 0;
+    histPosR_ = 0;
+}
+
+LoudnessAnalyzer::Biquad LoudnessAnalyzer::makeLowpass(double fs, double fc, double q) {
+    Biquad b;
+    const double clampedFc = std::clamp(fc, 10.0, fs * 0.45);
+    const double K = std::tan(kPi * clampedFc / fs);
+    const double a0 = 1.0 + K / q + K * K;
+    b.b0 = (K * K) / a0;
+    b.b1 = 2.0 * b.b0;
+    b.b2 = b.b0;
+    b.a1 = 2.0 * (K * K - 1.0) / a0;
+    b.a2 = (1.0 - K / q + K * K) / a0;
+    return b;
+}
+
+void LoudnessAnalyzer::initBandSplitFilters() {
+    const double fs = static_cast<double>(sampleRate_);
+    constexpr double qButterworth = 0.7071067811865476;
+    lp30L_ = lp30R_ = makeLowpass(fs, 30.0, qButterworth);
+    lp250L_ = lp250R_ = makeLowpass(fs, 250.0, qButterworth);
+    lp4kL_ = lp4kR_ = makeLowpass(fs, 4000.0, qButterworth);
 }
 
 void LoudnessAnalyzer::initKWeightingFilters() {
@@ -95,34 +161,108 @@ void LoudnessAnalyzer::initKWeightingFilters() {
     }
 }
 
-float LoudnessAnalyzer::cubicInterpolate(float y0, float y1, float y2, float y3, float t) {
-    float a0 = -0.5f * y0 + 1.5f * y1 - 1.5f * y2 + 0.5f * y3;
-    float a1 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
-    float a2 = -0.5f * y0 + 0.5f * y2;
-    float a3 = y1;
-    return ((a0 * t + a1) * t + a2) * t + a3;
-}
+void LoudnessAnalyzer::updateTruePeak(float sample, float hist[kTpTaps], int& histPos, uint64_t frameIdx) {
+    hist[histPos] = sample;
 
-void LoudnessAnalyzer::updateTruePeak(float sample, float hist[4]) {
-    hist[0] = hist[1];
-    hist[1] = hist[2];
-    hist[2] = hist[3];
-    hist[3] = sample;
-
+    bool hasIntersampleOver = false;
     for (int phase = 0; phase < 4; ++phase) {
-        float t = static_cast<float>(phase) * 0.25f;
-        float v = std::abs(cubicInterpolate(hist[0], hist[1], hist[2], hist[3], t));
+        const float* coef = kTruePeakFir[phase];
+        float acc = 0.0f;
+        int idx = histPos;
+        for (int k = 0; k < kTpTaps; ++k) {
+            acc += coef[k] * hist[idx];
+            if (--idx < 0) idx = kTpTaps - 1;
+        }
+        float v = std::abs(acc);
         if (v > maxTruePeak_) {
             maxTruePeak_ = v;
+            maxTruePeakFrame_ = (frameIdx >= 8) ? (frameIdx - 8) : 0;
+        }
+        if (phase > 0 && v > 1.0f) {
+            hasIntersampleOver = true;
         }
     }
+    if (hasIntersampleOver && std::abs(sample) <= 1.0f) {
+        intersampleOvers_++;
+    }
+
+    histPos = (histPos + 1) % kTpTaps;
+}
+
+void LoudnessAnalyzer::updateClipState(float sample, ClipChannelState& state, uint64_t frameIdx) {
+    const float absS = std::abs(sample);
+    const int8_t sign = (sample >= 0.0f) ? 1 : -1;
+
+    // 1. Consecutive same-polarity ceiling runs (|x| >= 0.9999f, run >= 2 samples)
+    if (absS >= kNearFsThreshold) {
+        if (state.runLen > 0 && state.runSign == sign) {
+            state.runLen++;
+        } else {
+            if (state.runLen >= 2) {
+                clipEvents_++;
+                if (!hasFirstClip_ || state.runStartFrame < firstClipFrame_) {
+                    firstClipFrame_ = state.runStartFrame;
+                    hasFirstClip_ = true;
+                }
+                if (state.runLen > longestClipSamples_) {
+                    longestClipSamples_ = state.runLen;
+                    longestClipStartFrame_ = state.runStartFrame;
+                }
+            }
+            state.runLen = 1;
+            state.runSign = sign;
+            state.runStartFrame = frameIdx;
+        }
+    } else if (state.runLen > 0) {
+        if (state.runLen >= 2) {
+            clipEvents_++;
+            if (!hasFirstClip_ || state.runStartFrame < firstClipFrame_) {
+                firstClipFrame_ = state.runStartFrame;
+                hasFirstClip_ = true;
+            }
+            if (state.runLen > longestClipSamples_) {
+                longestClipSamples_ = state.runLen;
+                longestClipStartFrame_ = state.runStartFrame;
+            }
+        }
+        state.runLen = 0;
+        state.runSign = 0;
+    }
+
+    // 2. Confirmed flat-top detection (|x| >= 0.98f, |dx| <= 0.0005f, run >= 3 samples)
+    if (absS >= kFlatTopFloor) {
+        const bool isFlatStep = state.hasPrev && state.flatSign == sign &&
+            std::abs(sample - state.prevSample) <= kFlatTopMaxDelta;
+        if (state.flatLen > 0 && isFlatStep) {
+            state.flatLen++;
+        } else {
+            if (state.flatLen >= 3) {
+                flatTopEvents_++;
+                flatTopSamples_ += state.flatLen;
+            }
+            state.flatLen = 1;
+            state.flatSign = sign;
+        }
+    } else if (state.flatLen > 0) {
+        if (state.flatLen >= 3) {
+            flatTopEvents_++;
+            flatTopSamples_ += state.flatLen;
+        }
+        state.flatLen = 0;
+        state.flatSign = 0;
+    }
+
+    state.prevSample = sample;
+    state.hasPrev = true;
 }
 
 void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t count) {
     if (!left || count == 0) return;
     const bool stereo = (channels_ >= 2 && right != nullptr);
+    const uint64_t minGapFrames = static_cast<uint64_t>(std::max(1, sampleRate_ / 2)); // 0.5 s
 
     for (size_t i = 0; i < count; ++i) {
+        const uint64_t frameIdx = totalFrames_;
         float l = left[i];
         float r = stereo ? right[i] : l;
 
@@ -130,30 +270,101 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
         float absR = std::abs(r);
         if (absL > maxSamplePeakL_) maxSamplePeakL_ = absL;
         if (stereo && absR > maxSamplePeakR_) maxSamplePeakR_ = absR;
-        if (absL > maxSamplePeak_) maxSamplePeak_ = absL;
-        if (stereo && absR > maxSamplePeak_) maxSamplePeak_ = absR;
-        if (absL >= 0.9999f) {
+        if (absL > maxSamplePeak_) {
+            maxSamplePeak_ = absL;
+            maxSamplePeakFrame_ = frameIdx;
+        }
+        if (stereo && absR > maxSamplePeak_) {
+            maxSamplePeak_ = absR;
+            maxSamplePeakFrame_ = frameIdx;
+        }
+
+        if (absL >= kNearFsThreshold) {
             clippedSamples_++;
             clippedSamplesL_++;
         }
-        if (stereo && absR >= 0.9999f) {
-            clippedSamples_++;
-            clippedSamplesR_++;
-        }
-
-        updateTruePeak(l, histL_);
+        if (absL > 1.0f) strictOverSamples_++;
         if (stereo) {
-            updateTruePeak(r, histR_);
+            if (absR >= kNearFsThreshold) {
+                clippedSamples_++;
+                clippedSamplesR_++;
+            }
+            if (absR > 1.0f) strictOverSamples_++;
         }
 
+        updateClipState(l, clipStateL_, frameIdx);
+        if (stereo) {
+            updateClipState(r, clipStateR_, frameIdx);
+        }
+
+        updateTruePeak(l, histL_, histPosL_, frameIdx);
+        if (stereo) {
+            updateTruePeak(r, histR_, histPosR_, frameIdx);
+        }
+
+        // Silence & internal gap tracking
+        const float frameAbs = stereo ? std::max(absL, absR) : absL;
+        if (frameAbs > kSilenceThreshold) {
+            if (!seenActive_) {
+                seenActive_ = true;
+                firstActiveFrame_ = frameIdx;
+            } else if (inSilenceRun_ && curSilenceLen_ >= minGapFrames) {
+                internalGapCount_++;
+                if (curSilenceLen_ > longestGapLen_) {
+                    longestGapLen_ = curSilenceLen_;
+                    longestGapStartFrame_ = curSilenceStartFrame_;
+                }
+            }
+            lastActiveFrame_ = frameIdx;
+            inSilenceRun_ = false;
+            curSilenceLen_ = 0;
+        } else if (seenActive_) {
+            if (!inSilenceRun_) {
+                inSilenceRun_ = true;
+                curSilenceStartFrame_ = frameIdx;
+                curSilenceLen_ = 1;
+            } else {
+                curSilenceLen_++;
+            }
+        }
+
+        // DC offset & RMS accumulators
+        totalSumL_ += static_cast<double>(l);
         totalSqSumL_ += static_cast<double>(l) * l;
         totalSqSum_ += static_cast<double>(l) * l;
         totalSampleCount_++;
         totalFrames_++;
         if (stereo) {
+            totalSumR_ += static_cast<double>(r);
             totalSqSumR_ += static_cast<double>(r) * r;
             totalSqSum_ += static_cast<double>(r) * r;
             totalSampleCount_++;
+        }
+
+        // Exact energy-conserving 4-band split (<30 Hz, 30-250 Hz, 250-4000 Hz, >4000 Hz)
+        {
+            float subL = lp30L_.process(l);
+            float rem1L = l - subL;
+            float bassL = lp250L_.process(rem1L);
+            float rem2L = rem1L - bassL;
+            float midL = lp4kL_.process(rem2L);
+            float trebL = rem2L - midL;
+            bandSqSub_ += static_cast<double>(subL) * subL;
+            bandSqBass_ += static_cast<double>(bassL) * bassL;
+            bandSqMid_ += static_cast<double>(midL) * midL;
+            bandSqTreble_ += static_cast<double>(trebL) * trebL;
+            if (stereo) {
+                float subR = lp30R_.process(r);
+                float rem1R = r - subR;
+                float bassR = lp250R_.process(rem1R);
+                float rem2R = rem1R - bassR;
+                float midR = lp4kR_.process(rem2R);
+                float trebR = rem2R - midR;
+                bandSqSub_ += static_cast<double>(subR) * subR;
+                bandSqBass_ += static_cast<double>(bassR) * bassR;
+                bandSqMid_ += static_cast<double>(midR) * midR;
+                bandSqTreble_ += static_cast<double>(trebR) * trebR;
+            }
         }
 
         // K-weighted energy for BS.1770-4
@@ -243,6 +454,32 @@ int32_t LoudnessAnalyzer::computeDrScore(
 LoudnessStats LoudnessAnalyzer::finish() const {
     LoudnessStats out;
     out.clippedSamples = clippedSamples_;
+    out.strictOverSamples = strictOverSamples_;
+    out.intersampleOvers = intersampleOvers_;
+
+    // Finalize trailing clip/flat-top runs on local copies so finish() remains const
+    int32_t clipEvents = clipEvents_;
+    int32_t longestClipSamples = longestClipSamples_;
+    uint64_t longestClipStartFrame = longestClipStartFrame_;
+    bool hasFirstClip = hasFirstClip_;
+    uint64_t firstClipFrame = firstClipFrame_;
+    int32_t flatTopEvents = flatTopEvents_;
+    int32_t flatTopSamples = flatTopSamples_;
+    ClipChannelState tmpL = clipStateL_;
+    tmpL.finalize(clipEvents, longestClipSamples, longestClipStartFrame,
+                  hasFirstClip, firstClipFrame, flatTopEvents, flatTopSamples);
+    if (channels_ >= 2) {
+        ClipChannelState tmpR = clipStateR_;
+        tmpR.finalize(clipEvents, longestClipSamples, longestClipStartFrame,
+                      hasFirstClip, firstClipFrame, flatTopEvents, flatTopSamples);
+    }
+    const double fs = static_cast<double>(sampleRate_);
+    out.clipEvents = clipEvents;
+    out.firstClipSec = hasFirstClip ? (static_cast<double>(firstClipFrame) / fs) : -1.0;
+    out.longestClipSamples = longestClipSamples;
+    out.longestClipSec = (longestClipSamples > 0) ? (static_cast<double>(longestClipStartFrame) / fs) : -1.0;
+    out.flatTopEvents = flatTopEvents;
+    out.flatTopSamples = flatTopSamples;
 
     if (totalSampleCount_ == 0) {
         return out;
@@ -254,10 +491,53 @@ LoudnessStats LoudnessAnalyzer::finish() const {
     };
 
     out.samplePeakDbfs = toDb(maxSamplePeak_, -120.0);
-    out.truePeakDbtp = toDb(std::max(maxSamplePeak_, maxTruePeak_), -120.0);
+    out.samplePeakSec = static_cast<double>(maxSamplePeakFrame_) / fs;
+    if (maxTruePeak_ >= maxSamplePeak_) {
+        out.truePeakDbtp = toDb(maxTruePeak_, -120.0);
+        out.truePeakSec = static_cast<double>(maxTruePeakFrame_) / fs;
+    } else {
+        out.truePeakDbtp = out.samplePeakDbfs;
+        out.truePeakSec = out.samplePeakSec;
+    }
     double rmsLin = std::sqrt(totalSqSum_ / static_cast<double>(totalSampleCount_));
     out.rmsDbfs = toDb(rmsLin, -120.0);
     out.crestFactorDb = std::max(0.0f, out.samplePeakDbfs - out.rmsDbfs);
+
+    // DC offset (%)
+    if (totalFrames_ > 0) {
+        out.ch1DcOffsetPct = static_cast<float>((totalSumL_ / static_cast<double>(totalFrames_)) * 100.0);
+        if (channels_ >= 2) {
+            out.ch2DcOffsetPct = static_cast<float>((totalSumR_ / static_cast<double>(totalFrames_)) * 100.0);
+            out.dcOffsetPct = static_cast<float>(((totalSumL_ + totalSumR_) / static_cast<double>(totalSampleCount_)) * 100.0);
+        } else {
+            out.ch2DcOffsetPct = out.ch1DcOffsetPct;
+            out.dcOffsetPct = out.ch1DcOffsetPct;
+        }
+    }
+
+    // Silence & internal gaps
+    if (seenActive_ && totalFrames_ > 0) {
+        out.leadingSilenceSec = static_cast<double>(firstActiveFrame_) / fs;
+        uint64_t trailingFrames = (totalFrames_ > lastActiveFrame_ + 1) ? (totalFrames_ - 1 - lastActiveFrame_) : 0;
+        out.trailingSilenceSec = static_cast<double>(trailingFrames) / fs;
+    } else if (totalFrames_ > 0) {
+        out.leadingSilenceSec = static_cast<double>(totalFrames_) / fs;
+        out.trailingSilenceSec = 0.0;
+    }
+    out.internalGapCount = internalGapCount_;
+    out.longestGapSec = static_cast<double>(longestGapLen_) / fs;
+    out.longestGapStartSec = (internalGapCount_ > 0) ? (static_cast<double>(longestGapStartFrame_) / fs) : -1.0;
+
+    // Relative band energy share (dB, summing to 0 dB total energy)
+    const double totalBandEnergy = bandSqSub_ + bandSqBass_ + bandSqMid_ + bandSqTreble_;
+    auto toRelBandDb = [&](double e) -> float {
+        if (totalBandEnergy <= 1e-18 || e <= 1e-18) return -120.0f;
+        return static_cast<float>(std::max(-120.0, 10.0 * std::log10(e / totalBandEnergy)));
+    };
+    out.bandSubsonicDb = toRelBandDb(bandSqSub_);
+    out.bandBassDb = toRelBandDb(bandSqBass_);
+    out.bandMidDb = toRelBandDb(bandSqMid_);
+    out.bandTrebleDb = toRelBandDb(bandSqTreble_);
 
     if (totalFrames_ > 0) {
         out.ch1PeakDbfs = toDb(maxSamplePeakL_, -120.0);
@@ -291,15 +571,24 @@ LoudnessStats LoudnessAnalyzer::finish() const {
         blockLufs.reserve(subEnergies_.size() - 3);
         allMomLufs.reserve(subEnergies_.size() - 3);
 
+        float maxMom = -70.0f;
+        size_t maxMomIdx = 0;
         for (size_t i = 0; i + 3 < subEnergies_.size(); ++i) {
             double z = 0.25 * (subEnergies_[i] + subEnergies_[i + 1] + subEnergies_[i + 2] + subEnergies_[i + 3]);
             double l = (z > 1e-12) ? (-0.691 + 10.0 * std::log10(z)) : -70.0;
-            allMomLufs.push_back(static_cast<float>(std::clamp(l, -70.0, 6.0)));
+            float lf = static_cast<float>(std::clamp(l, -70.0, 6.0));
+            allMomLufs.push_back(lf);
+            if (l > maxMom) {
+                maxMom = static_cast<float>(l);
+                maxMomIdx = i;
+            }
             if (l > -70.0) {
                 blockEnergy.push_back(z);
                 blockLufs.push_back(l);
             }
         }
+        out.maxMomentaryLufs = maxMom;
+        out.maxMomentarySec = static_cast<double>(maxMomIdx) * (static_cast<double>(step100msSamples_) / fs);
 
         const size_t kTargetPts = 240;
         const size_t rawCount = allMomLufs.size();
@@ -346,18 +635,23 @@ LoudnessStats LoudnessAnalyzer::finish() const {
         stLufs.reserve(subEnergies_.size() - 29);
 
         float maxSt = -70.0f;
+        size_t maxStIdx = 0;
         for (size_t i = 0; i + 29 < subEnergies_.size(); ++i) {
             double sum = 0.0;
             for (size_t k = 0; k < 30; ++k) sum += subEnergies_[i + k];
             double z = sum / 30.0;
             double l = (z > 1e-12) ? (-0.691 + 10.0 * std::log10(z)) : -120.0;
-            if (l > maxSt) maxSt = static_cast<float>(l);
+            if (l > maxSt) {
+                maxSt = static_cast<float>(l);
+                maxStIdx = i;
+            }
             if (l > -70.0) {
                 stEnergy.push_back(z);
                 stLufs.push_back(l);
             }
         }
         out.maxShortTermLufs = maxSt;
+        out.maxShortTermSec = static_cast<double>(maxStIdx) * (static_cast<double>(step100msSamples_) / fs);
 
         if (!stEnergy.empty()) {
             double absMean = std::accumulate(stEnergy.begin(), stEnergy.end(), 0.0) /
@@ -377,6 +671,11 @@ LoudnessStats LoudnessAnalyzer::finish() const {
         }
     } else {
         out.maxShortTermLufs = out.integratedLufs;
+        out.maxShortTermSec = 0.0;
+        if (subEnergies_.size() < 4) {
+            out.maxMomentaryLufs = out.integratedLufs;
+            out.maxMomentarySec = 0.0;
+        }
     }
 
     // Dynamic Range (DR) score
