@@ -566,28 +566,49 @@ object ForensicGlossaryCatalog {
             title = "HF Shelf Drop (Log-dB Cliff)",
             category = "Spectral Forensics",
             meaning = "Detects sudden horizontal cliffs (e.g., 16.0 kHz MP3 sfb21 low-pass shelves) even when sparse upper quantizer bursts keep peak and linear-mean curves elevated. Measured across spectrogram columns in log-dB so it matches what your eyes see.",
-            targets = "Smooth roll-off: genuine CD/Hi-Res • Sudden >=10.5 dB shelf cliff: lossy low-pass/re-encode"
+            targets = "Smooth roll-off: genuine CD/Hi-Res • Sudden >=10.5 dB shelf cliff: lossy low-pass/re-encode",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Detected ceiling: %.1f kHz (%s).", it.detectedCutoffHz / 1000f, it.explanation)
+                }
+            }
         ),
         GlossaryEntry(
             key = "null_studio_modes",
             title = "Null Studio Monitor Modes",
             category = "Null Test Forensics",
             meaning = "Instant sample-accurate switching over time-aligned A and B streams: A − B isolates the difference (limiter-protected +0/+20/+40 dB boost); Solo A and Solo B play each aligned track safely at unity 0 dB; A + B sums both channels (−6 dB headroom) to check phase cancellation. Selecting Solo A or Solo B also swaps the Spectrogram & RTA to that track.",
-            targets = "Toggle Gain-Match & Polarity Ø live • Use Peak ±2s loop to inspect the loudest residual spike"
+            targets = "Toggle Gain-Match & Polarity Ø live • Use Peak ±2s loop to inspect the loudest residual spike",
+            liveInsight = { _, nt ->
+                nt?.let {
+                    String.format(Locale.US, "Null depth %.1f dB • %s • %s.", it.nullDepthDb, if (it.isGainMatched) "Gain-Matched" else "Raw Gain", if (it.isPolarityInverted) "Polarity Inverted" else "In-Phase")
+                }
+            }
         ),
         GlossaryEntry(
             key = "blind_abx",
             title = "Blind ABX Listening Test",
             category = "Null Test Forensics",
             meaning = "Randomly assigns mystery stream X to either aligned Track A or Track B at unity 0 dB so you can test whether an audible difference actually exists without bias. While ABX is active, the Spectrogram & RTA stay on Diff so X is never spoiled.",
-            targets = "Statistically meaningful difference usually needs ~8+/10 or >=12/16 correct trials"
+            targets = "Statistically meaningful difference usually needs ~8+/10 or >=12/16 correct trials",
+            liveInsight = { _, nt ->
+                nt?.let {
+                    String.format(Locale.US, "Current pair offset %+.2f ms, gain diff %+.2f dB, correlation %.5f.", it.offsetMs, it.gainDiffDb, it.correlation)
+                }
+            }
         ),
         GlossaryEntry(
             key = "null_loop_wav",
             title = "Loop Region & Residual WAV Export",
             category = "Null Test Forensics",
             meaning = "Mark In / Out around any passage (or tap Peak ±2s to jump straight to the loudest residual spike) and loop seamlessly while flipping modes. Tapping the download icon exports a 16-bit PCM .wav of the active mode (and active loop region) into Downloads/Q-Audio.",
-            targets = "Great for sharing proof clips of lossy artifacts, clipping differences, or SRC shifts"
+            targets = "Great for sharing proof clips of lossy artifacts, clipping differences, or SRC shifts",
+            liveInsight = { _, nt ->
+                nt?.let {
+                    val s = it.maxDiffTimeSeconds.toInt().coerceAtLeast(0)
+                    String.format(Locale.US, "Loudest residual spike: %.1f dB at %d:%02d.", it.maxDiffRelDb, s / 60, s % 60)
+                }
+            }
         )
     )
 
