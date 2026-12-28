@@ -493,15 +493,6 @@ fun BatchScanDialog(
                             }
                         }
                     } else {
-                        // Verdict Summary Bar
-                        if (allItems.isNotEmpty()) {
-                            AuditSummaryCard(
-                                items = allItems,
-                                skippedCount = allSkipped.size,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 4.dp)
-                            )
-                        }
-
                         // Optional Search Field
                         if (showSearch) {
                             OutlinedTextField(

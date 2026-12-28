@@ -94,6 +94,11 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     bandSqBass_ = 0.0;
     bandSqMid_ = 0.0;
     bandSqTreble_ = 0.0;
+    curBandSqSub_ = 0.0;
+    curBandSqBass_ = 0.0;
+    curBandSqMid_ = 0.0;
+    curBandSqTreble_ = 0.0;
+    liveBandSlices_.clear();
 
     for (int i = 0; i < kTpTaps * 2; ++i) {
         histL_[i] = 0.0f;
@@ -118,12 +123,36 @@ LoudnessAnalyzer::Biquad LoudnessAnalyzer::makeLowpass(double fs, double fc, dou
     return b;
 }
 
+LoudnessAnalyzer::Biquad LoudnessAnalyzer::makeHighpass(double fs, double fc, double q) {
+    Biquad b;
+    const double clampedFc = std::clamp(fc, 10.0, fs * 0.45);
+    const double K = std::tan(kPi * clampedFc / fs);
+    const double a0 = 1.0 + K / q + K * K;
+    b.b0 = 1.0 / a0;
+    b.b1 = -2.0 * b.b0;
+    b.b2 = b.b0;
+    b.a1 = 2.0 * (K * K - 1.0) / a0;
+    b.a2 = (1.0 - K / q + K * K) / a0;
+    return b;
+}
+
+void LoudnessAnalyzer::Bw4Split::init(double fs, double fc) {
+    constexpr double q1 = 0.541196100146197;
+    constexpr double q2 = 1.3065629648763765;
+    lp1 = makeLowpass(fs, fc, q1);
+    lp2 = makeLowpass(fs, fc, q2);
+    hp1 = makeHighpass(fs, fc, q1);
+    hp2 = makeHighpass(fs, fc, q2);
+}
+
 void LoudnessAnalyzer::initBandSplitFilters() {
     const double fs = static_cast<double>(sampleRate_);
-    constexpr double qButterworth = 0.7071067811865476;
-    lp30L_ = lp30R_ = makeLowpass(fs, 30.0, qButterworth);
-    lp250L_ = lp250R_ = makeLowpass(fs, 250.0, qButterworth);
-    lp4kL_ = lp4kR_ = makeLowpass(fs, 4000.0, qButterworth);
+    split30L_.init(fs, 30.0);
+    split30R_.init(fs, 30.0);
+    split250L_.init(fs, 250.0);
+    split250R_.init(fs, 250.0);
+    split4kL_.init(fs, 4000.0);
+    split4kR_.init(fs, 4000.0);
 }
 
 void LoudnessAnalyzer::initKWeightingFilters() {
@@ -362,30 +391,34 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             totalSampleCount_++;
         }
 
-        // Exact energy-conserving 4-band split (<30 Hz, 30-250 Hz, 250-4000 Hz, >4000 Hz)
+        // 4th-order Butterworth power-complementary 4-band split (24 dB/oct, |LP4|^2 + |HP4|^2 = 1)
         {
-            float subL = lp30L_.process(l);
-            float rem1L = l - subL;
-            float bassL = lp250L_.process(rem1L);
-            float rem2L = rem1L - bassL;
-            float midL = lp4kL_.process(rem2L);
-            float trebL = rem2L - midL;
-            bandSqSub_ += static_cast<double>(subL) * subL;
-            bandSqBass_ += static_cast<double>(bassL) * bassL;
-            bandSqMid_ += static_cast<double>(midL) * midL;
-            bandSqTreble_ += static_cast<double>(trebL) * trebL;
+            float subL, rem1L, bassL, rem2L, midL, trebL;
+            split30L_.split(l, subL, rem1L);
+            split250L_.split(rem1L, bassL, rem2L);
+            split4kL_.split(rem2L, midL, trebL);
+            double eSub = static_cast<double>(subL) * subL;
+            double eBass = static_cast<double>(bassL) * bassL;
+            double eMid = static_cast<double>(midL) * midL;
+            double eTreb = static_cast<double>(trebL) * trebL;
             if (stereo) {
-                float subR = lp30R_.process(r);
-                float rem1R = r - subR;
-                float bassR = lp250R_.process(rem1R);
-                float rem2R = rem1R - bassR;
-                float midR = lp4kR_.process(rem2R);
-                float trebR = rem2R - midR;
-                bandSqSub_ += static_cast<double>(subR) * subR;
-                bandSqBass_ += static_cast<double>(bassR) * bassR;
-                bandSqMid_ += static_cast<double>(midR) * midR;
-                bandSqTreble_ += static_cast<double>(trebR) * trebR;
+                float subR, rem1R, bassR, rem2R, midR, trebR;
+                split30R_.split(r, subR, rem1R);
+                split250R_.split(rem1R, bassR, rem2R);
+                split4kR_.split(rem2R, midR, trebR);
+                eSub += static_cast<double>(subR) * subR;
+                eBass += static_cast<double>(bassR) * bassR;
+                eMid += static_cast<double>(midR) * midR;
+                eTreb += static_cast<double>(trebR) * trebR;
             }
+            bandSqSub_ += eSub;
+            bandSqBass_ += eBass;
+            bandSqMid_ += eMid;
+            bandSqTreble_ += eTreb;
+            curBandSqSub_ += eSub;
+            curBandSqBass_ += eBass;
+            curBandSqMid_ += eMid;
+            curBandSqTreble_ += eTreb;
         }
 
         // K-weighted energy for BS.1770-4
@@ -406,10 +439,25 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             }
             subEnergies_.push_back(e);
             subPeaks_.push_back(curSubPeak_);
+
+            double bt = curBandSqSub_ + curBandSqBass_ + curBandSqMid_ + curBandSqTreble_;
+            auto toSliceDb = [&](double v) -> float {
+                if (bt <= 1e-18 || v <= 1e-18) return -120.0f;
+                return static_cast<float>(std::max(-120.0, 10.0 * std::log10(v / bt)));
+            };
+            liveBandSlices_.push_back(toSliceDb(curBandSqSub_));
+            liveBandSlices_.push_back(toSliceDb(curBandSqBass_));
+            liveBandSlices_.push_back(toSliceDb(curBandSqMid_));
+            liveBandSlices_.push_back(toSliceDb(curBandSqTreble_));
+
             curSubSamples_ = 0;
             curSubEnergyL_ = 0.0;
             curSubEnergyR_ = 0.0;
             curSubPeak_ = 0.0f;
+            curBandSqSub_ = 0.0;
+            curBandSqBass_ = 0.0;
+            curBandSqMid_ = 0.0;
+            curBandSqTreble_ = 0.0;
         }
 
         // 3 s DR accumulation
@@ -559,6 +607,23 @@ LoudnessStats LoudnessAnalyzer::finish() const {
     out.bandBassDb = toRelBandDb(bandSqBass_);
     out.bandMidDb = toRelBandDb(bandSqMid_);
     out.bandTrebleDb = toRelBandDb(bandSqTreble_);
+
+    // Downsample 100 ms live band slices only for very long mixes (> 1200 slices = 2 min+? wait: keep up to 3600 = 6 min @ true 10 Hz!)
+    {
+        const size_t totalSlices = liveBandSlices_.size() / 4;
+        const size_t kMaxSlices = 3600;
+        if (totalSlices <= kMaxSlices) {
+            out.liveBandEnergyTimeline = liveBandSlices_;
+        } else {
+            out.liveBandEnergyTimeline.reserve(kMaxSlices * 4);
+            for (size_t i = 0; i < kMaxSlices; ++i) {
+                size_t src = (i * (totalSlices - 1)) / (kMaxSlices - 1);
+                for (size_t k = 0; k < 4; ++k) {
+                    out.liveBandEnergyTimeline.push_back(liveBandSlices_[src * 4 + k]);
+                }
+            }
+        }
+    }
 
     if (totalFrames_ > 0) {
         out.ch1PeakDbfs = toDb(maxSamplePeakL_, -120.0);

@@ -637,12 +637,16 @@ fun FrequencyBandSummaryCard(
     val dynTheme = LocalDynamicLabTheme.current
     val liveActive = isPlaying || playbackProgress > 0.001f
     val bandTimeline = remember(result, dbFloor) {
-        computeBandEnergyTimeline(result, dbFloor)
+        if (result.liveBandEnergyTimeline.size >= 4) {
+            result.liveBandEnergyTimeline to (result.liveBandEnergyTimeline.size / 4)
+        } else {
+            computeBandEnergyTimeline(result, dbFloor)?.let { it to result.timeColumns }
+        }
     }
     val smoothedLive = remember(result) { floatArrayOf(-120f, -120f, -120f, -120f) }
-    val liveDb = remember(bandTimeline, result.timeColumns, playbackProgress, liveActive) {
-        if (!liveActive || bandTimeline == null || result.timeColumns <= 0) null
-        else lookupLiveBandEnergy(bandTimeline, result.timeColumns, playbackProgress).also { raw ->
+    val liveDb = remember(bandTimeline, playbackProgress, liveActive) {
+        if (!liveActive || bandTimeline == null || bandTimeline.second <= 0) null
+        else lookupLiveBandEnergy(bandTimeline.first, bandTimeline.second, playbackProgress).also { raw ->
             for (i in 0 until 4) {
                 val prev = smoothedLive[i]
                 val target = raw[i]

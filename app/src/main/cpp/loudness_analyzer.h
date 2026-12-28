@@ -27,6 +27,17 @@ private:
         }
     };
 
+    // 4th-order Butterworth power-complementary crossover split (24 dB/oct, |LP4|^2 + |HP4|^2 = 1)
+    struct Bw4Split {
+        Biquad lp1, lp2;
+        Biquad hp1, hp2;
+        void init(double fs, double fc);
+        void split(float x, float& low, float& high) {
+            low = lp2.process(lp1.process(x));
+            high = hp2.process(hp1.process(x));
+        }
+    };
+
     int32_t sampleRate_ = 48000;
     int32_t channels_ = 2;
 
@@ -141,12 +152,19 @@ private:
     uint64_t longestGapLen_ = 0;
     uint64_t longestGapStartFrame_ = 0;
 
-    // 4-band energy-conserving biquad crossover filters (30 Hz, 250 Hz, 4000 Hz)
-    Biquad lp30L_, lp30R_, lp250L_, lp250R_, lp4kL_, lp4kR_;
+    // 4-band power-complementary BW4 crossover filters (30 Hz, 250 Hz, 4000 Hz)
+    Bw4Split split30L_, split30R_;
+    Bw4Split split250L_, split250R_;
+    Bw4Split split4kL_, split4kR_;
     double bandSqSub_ = 0.0;
     double bandSqBass_ = 0.0;
     double bandSqMid_ = 0.0;
     double bandSqTreble_ = 0.0;
+    double curBandSqSub_ = 0.0;
+    double curBandSqBass_ = 0.0;
+    double curBandSqMid_ = 0.0;
+    double curBandSqTreble_ = 0.0;
+    std::vector<float> liveBandSlices_;
 
     // Doubled 16-tap history per channel for branchless SIMD 64-tap 4x polyphase FIR True Peak
     float histL_[kTpTaps * 2] = {};
@@ -161,6 +179,7 @@ private:
     void updateTruePeak(float sample, float hist[kTpTaps * 2], int& histPos, int& tpActive, uint64_t frameIdx);
     void updateClipState(float sample, ClipChannelState& state, uint64_t frameIdx);
     static Biquad makeLowpass(double fs, double fc, double q);
+    static Biquad makeHighpass(double fs, double fc, double q);
     static int32_t computeDrScore(
         const std::vector<double>& rmsList,
         const std::vector<float>& peakList,

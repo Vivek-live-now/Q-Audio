@@ -115,6 +115,8 @@ struct LoudnessStats {
     int32_t ch2ClippedSamples = 0;
     std::vector<float> momentaryLufsTimeline;
     std::vector<float> blockPeakDbfsTimeline;
+    // Interleaved [sub, bass, mid, treble] relative dB share per time slice
+    std::vector<float> liveBandEnergyTimeline;
 };
 
 struct StereoStats {

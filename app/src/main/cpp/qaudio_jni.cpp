@@ -34,7 +34,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I)V"
+        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I[F)V"
     );
 
     jclass stringCls = env->FindClass("java/lang/String");
@@ -110,7 +110,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             env->NewFloatArray(0),
             makeStr(""),
             env->NewDoubleArray(0),
-            env->NewIntArray(0)
+            env->NewIntArray(0),
+            env->NewFloatArray(0)
         );
     }
 
@@ -271,7 +272,8 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         isSummary ? emptyFloats() : toFloatArray(decoded.liveBitActivitySlices),
         makeStr(isSummary ? "" : cutoff.confidenceDetails),
         extStatsArr,
-        extCountArr
+        extCountArr,
+        isSummary ? emptyFloats() : toFloatArray(l.liveBandEnergyTimeline)
     );
 }
 

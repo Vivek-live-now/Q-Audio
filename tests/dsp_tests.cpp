@@ -462,8 +462,11 @@ int main() {
                   << " bass=" << m.bandBassDb
                   << " mid=" << m.bandMidDb
                   << " treb=" << m.bandTrebleDb << " dB\n";
-        assert(m.bandMidDb > -1.0f);
-        assert(m.bandSubsonicDb < -25.0f);
+        assert(m.bandMidDb > -0.2f);
+        assert(m.bandSubsonicDb < -50.0f);
+        assert(m.bandTrebleDb < -35.0f);
+        assert(m.bandBassDb < -35.0f);
+        assert(!m.liveBandEnergyTimeline.empty() && m.liveBandEnergyTimeline.size() % 4 == 0);
 
         qaudio::LoudnessAnalyzer laBass;
         laBass.reset(sr, 1);
@@ -473,8 +476,10 @@ int main() {
                   << " bass=" << b.bandBassDb
                   << " mid=" << b.bandMidDb
                   << " treb=" << b.bandTrebleDb << " dB\n";
-        assert(b.bandBassDb > -1.5f);
-        assert(b.bandTrebleDb < -25.0f);
+        assert(b.bandBassDb > -0.2f);
+        assert(b.bandSubsonicDb < -35.0f);
+        assert(b.bandMidDb < -25.0f);
+        assert(b.bandTrebleDb < -50.0f);
     }
 
     // 22) Spike-resistant cutoff: 16.2 kHz lowpass with -80 dB broadband peak spikes (above -84 dB gate!)

@@ -68,9 +68,8 @@ fun formatBandDb(db: Float, decimals: Int = 1): String {
 }
 
 /**
- * Precomputes relative 4-band energy share (dB) for every spectrogram column once per track.
- * Layout: row-major [col * 4 + band], bands = Sub (<30 Hz), Bass (30–250 Hz), Mid (250–4k Hz), Treble (>4k Hz).
- * Eliminates thousands of Math.pow() calls per 60 fps frame on the UI thread.
+ * Precomputes relative 4-band energy share (dB) for every spectrogram column as fallback
+ * when a result doesn't include C++ BW4 liveBandEnergyTimeline.
  */
 fun computeBandEnergyTimeline(
     result: NativeAnalysisResult,
@@ -247,7 +246,13 @@ fun LivePlaybackStrip(
     var dragFraction by remember(result) { mutableStateOf<Float?>(null) }
     val smoothedBands = remember(result) { FloatArray(20) }
     val bandTimeline = remember(result, dbFloor) {
-        if (result.hasExtendedStats) computeBandEnergyTimeline(result, dbFloor) else null
+        when {
+            result.liveBandEnergyTimeline.size >= 4 ->
+                result.liveBandEnergyTimeline to (result.liveBandEnergyTimeline.size / 4)
+            result.hasExtendedStats ->
+                computeBandEnergyTimeline(result, dbFloor)?.let { it to result.timeColumns }
+            else -> null
+        }
     }
 
     AnimatedVisibility(
@@ -425,9 +430,9 @@ fun LivePlaybackStrip(
                                     .height(20.dp)
                             )
                         }
-                        if (bandTimeline != null && result.timeColumns > 0) {
-                            val liveBands = remember(bandTimeline, result.timeColumns, activeProgress) {
-                                lookupLiveBandEnergy(bandTimeline, result.timeColumns, activeProgress)
+                        if (bandTimeline != null && bandTimeline.second > 0) {
+                            val liveBands = remember(bandTimeline, activeProgress) {
+                                lookupLiveBandEnergy(bandTimeline.first, bandTimeline.second, activeProgress)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

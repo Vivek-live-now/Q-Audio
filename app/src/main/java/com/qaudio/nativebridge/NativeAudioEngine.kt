@@ -72,7 +72,8 @@ class NativeAnalysisResult(
     val liveBitActivitySlices: FloatArray = FloatArray(0),
     val confidenceDetails: String = "",
     val extendedStats: DoubleArray = DoubleArray(0),
-    val extendedCounts: IntArray = IntArray(0)
+    val extendedCounts: IntArray = IntArray(0),
+    val liveBandEnergyTimeline: FloatArray = FloatArray(0)
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)
