@@ -149,7 +149,7 @@ CutoffAnalysis CutoffDetector::analyze(
             float bestDrop = 0.0f;
             float bestBelow = -120.0f;
             float bestAbove = -120.0f;
-            const float scanMax = std::min(20500.0f, nyquist - 1000.0f);
+            const float scanMax = std::min(22000.0f, nyquist - 1000.0f);
             for (float f = 13000.0f; f <= scanMax; f += stepHz) {
                 const float below = bandMeanDb(colMeanDb, nyquist, f - 800.0f, f - 150.0f);
                 const float above = bandMeanDb(colMeanDb, nyquist, f + 150.0f, f + 800.0f);
@@ -167,7 +167,8 @@ CutoffAnalysis CutoffDetector::analyze(
                     }
                 }
             }
-            if (bestFreq > 0.0f) {
+            // Only snap onto genuine lossy shelves (<= 19.5 kHz); leave CD anti-alias cliffs (> 19.5 kHz) untouched
+            if (bestFreq > 0.0f && bestFreq <= 19500.0f) {
                 detectedCutoff = bestFreq;
                 shelfDropped = true;
                 shelfDropDb = bestDrop;
@@ -183,7 +184,7 @@ CutoffAnalysis CutoffDetector::analyze(
             float bestDrop = 0.0f;
             float bestBelow = -120.0f;
             float bestAbove = -120.0f;
-            const float scanMax = std::min(20500.0f, nyquist - 2000.0f);
+            const float scanMax = std::min(22000.0f, nyquist - 2000.0f);
             for (float f = 13000.0f; f <= scanMax; f += stepHz) {
                 const float below = bandMeanDb(meanSpec, nyquist, f - 1250.0f, f - 250.0f);
                 const float above = bandMeanDb(meanSpec, nyquist, f + 250.0f, f + 2000.0f);
@@ -201,7 +202,7 @@ CutoffAnalysis CutoffDetector::analyze(
                     }
                 }
             }
-            if (bestFreq > 0.0f) {
+            if (bestFreq > 0.0f && bestFreq <= 19500.0f) {
                 detectedCutoff = bestFreq;
                 shelfDropped = true;
                 shelfDropDb = bestDrop;

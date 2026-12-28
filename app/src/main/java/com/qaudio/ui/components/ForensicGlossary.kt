@@ -609,6 +609,111 @@ object ForensicGlossaryCatalog {
                     String.format(Locale.US, "Loudest residual spike: %.1f dB at %d:%02d.", it.maxDiffRelDb, s / 60, s % 60)
                 }
             }
+        ),
+        GlossaryEntry(
+            key = "decoded_format",
+            title = "Decoded Sample Format",
+            category = "Stream Metadata",
+            meaning = "Internal sample representation returned by FFmpeg during analysis: s16/s16p (16-bit integer PCM), s32/s32p (24/32-bit integer PCM), or fltp (32-bit floating-point). Lossy codecs (MP3/AAC/Opus) have no native bit depth, so decoders always output fltp.",
+            targets = "Lossless: s16 / s32 integer • Lossy: fltp float (not a true 32-bit master)",
+            liveInsight = { res, _ ->
+                res?.let { "Decoded as '${it.decodedSampleFormat.ifBlank { "unknown" }}' (${if (it.isLosslessCodec) "lossless PCM" else "lossy float output"})." }
+            }
+        ),
+        GlossaryEntry(
+            key = "bitrate_size",
+            title = "Bitrate & File Size",
+            category = "Stream Metadata",
+            meaning = "Average encoded data rate (kbps) and total container size. CD lossless FLAC typically runs ~700–1,000 kbps (~25–40 MB for 4 min), uncompressed WAV 16/44.1 is 1,411 kbps, and 24/96 hi-res FLAC often exceeds 2,500 kbps.",
+            targets = "MP3 320 / AAC 256: lossy • CD WAV: 1,411 kbps • 24/96 FLAC: ~2,500–4,500 kbps",
+            liveInsight = { res, _ ->
+                res?.let {
+                    val br = if (it.bitRate > 0) "${it.bitRate / 1000} kbps" else "VBR / Lossless"
+                    "$br • ${formatFileSizeCompact(it.fileSizeBytes)} (${it.friendlyCodecName})."
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "total_samples",
+            title = "Duration & Total Samples",
+            category = "Stream Metadata",
+            meaning = "Total decoded audio frames per channel (Duration × Sample Rate). Comparing exact sample counts helps spot extra padding, trimmed intros, or encoder delay between releases.",
+            targets = "Example: 4:00 at 44.1 kHz = 10.6M samples; at 96 kHz = 23.0M samples",
+            liveInsight = { res, _ ->
+                res?.let {
+                    val s = it.durationSeconds.toInt().coerceAtLeast(0)
+                    String.format(Locale.US, "%d:%02d • %,d frames/ch at %d Hz.", s / 60, s % 60, it.totalSamples, it.sampleRate)
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "encoder_tag",
+            title = "Encoder / Tool Tag",
+            category = "Stream Metadata",
+            meaning = "Software signature embedded in the container header (e.g., LAME, Lavf/FFmpeg, libFLAC, iTunes). A useful forensic clue for spotting web rips, re-encodes, or official store masters.",
+            targets = "Watch for unexpected web-rip tags or Lavf re-encodes inside 'hi-res' files",
+            liveInsight = { res, _ ->
+                res?.let { "Header encoder tag: ${it.encoderTag.ifBlank { "None present" }}." }
+            }
+        ),
+        GlossaryEntry(
+            key = "time_offset",
+            title = "Time Offset (Sample Alignment)",
+            category = "Null Test Forensics",
+            meaning = "Exact delay found via cross-sample-rate FFT correlation plus 0.125-sample cubic Hermite refinement before subtracting A − B. Swapping File A and File B flips only the +/− sign.",
+            targets = "Typical encoder/padding shift: ±1 to ±50 ms • Exact CD rips: often 0 to ±30 ms",
+            liveInsight = { _, nt ->
+                nt?.let {
+                    String.format(Locale.US, "Aligned shift: %+.2f ms (%.1f samples at %.1f kHz).", it.offsetMs, it.offsetSamples + it.fractionalOffsetSamples, it.targetSampleRate / 1000f)
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "gain_diff",
+            title = "Gain Difference (RMS Match)",
+            category = "Null Test Forensics",
+            meaning = "Average loudness difference between File B and File A (in dB). When within ±6 dB on correlated tracks, Q-Audio auto-applies Gain-Match so small mastering volume offsets don't mask whether the audio is identical.",
+            targets = "0.00 dB = identical level • Toggle Gain-Match live in Null Studio",
+            liveInsight = { _, nt ->
+                nt?.let {
+                    String.format(Locale.US, "B minus A level: %+.2f dB (%s).", it.gainDiffDb, if (it.isGainMatched) "auto-matched" else "raw")
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "residual_levels",
+            title = "Residual Peak & RMS",
+            category = "Null Test Forensics",
+            meaning = "Loudness of what remains after subtracting A − B. Residual Peak catches the single loudest transient difference (limiter hit, codec pre-echo, SRC ringing); Residual RMS measures the average leftover energy across the whole track.",
+            targets = "Identical: −120 dBFS • Lossy/SRC diff: −55 to −20 dBFS RMS",
+            liveInsight = { _, nt ->
+                nt?.let {
+                    String.format(Locale.US, "Peak %.1f dBFS • RMS %.1f dBFS (null depth %.1f dB).", it.residualPeakDbfs, it.residualRmsDbfs, it.nullDepthDb)
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "polarity_phase",
+            title = "Polarity (Phase Inversion)",
+            category = "Null Test Forensics",
+            meaning = "Checks whether one file's waveform is flipped upside-down (180° inverted). Without inverting it back, identical songs would add instead of canceling. Q-Audio corrects polarity automatically and lets you toggle Ø live.",
+            targets = "In-Phase = normal • Inverted (Corrected) = flipped 180° to cancel cleanly",
+            liveInsight = { _, nt ->
+                nt?.let { if (it.isPolarityInverted) "Detected 180° polarity inversion — auto-corrected." else "Both files are in-phase." }
+            }
+        ),
+        GlossaryEntry(
+            key = "null_overlap",
+            title = "Aligned Overlap Duration",
+            category = "Null Test Forensics",
+            meaning = "Total song duration compared after trimming the start/end offset between File A and File B. Shorter overlap means one file had extra silence, fade-out, or a different edit.",
+            targets = "Full track matches should show nearly the entire song duration",
+            liveInsight = { _, nt ->
+                nt?.let {
+                    val s = it.overlapDurationSeconds.toInt().coerceAtLeast(0)
+                    String.format(Locale.US, "Compared %d:%02d of overlapping aligned audio.", s / 60, s % 60)
+                }
+            }
         )
     )
 

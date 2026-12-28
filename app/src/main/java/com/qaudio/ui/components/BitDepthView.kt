@@ -471,9 +471,9 @@ fun MetadataPanel(
                     style = MaterialTheme.typography.titleSmall,
                     color = QAudioColors.TextPrimary
                 )
-                MetaRow("Codec", result.friendlyCodecName)
-                MetaRow("Stream / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}")
-                MetaRow("Decoded Format", result.decodedSampleFormat.ifBlank { "unknown" })
+                MetaRow("Codec", result.friendlyCodecName, "codec")
+                MetaRow("Stream / Container", "${result.codecName.uppercase(Locale.US)} / ${formatContainer(result.containerFormat)}", "codec")
+                MetaRow("Decoded Format", result.decodedSampleFormat.ifBlank { "unknown" }, "decoded_format")
                 MetaRow(
                     "Sample Rate / Nyquist",
                     String.format(
@@ -481,19 +481,21 @@ fun MetadataPanel(
                         "%d Hz / %.1f kHz",
                         result.sampleRate,
                         (result.sampleRate / 2f) / 1000f
-                    )
+                    ),
+                    "sample_rate"
                 )
                 MetaRow(
                     "Bit Depth",
                     if (result.isLosslessCodec) "${result.containerBits}-bit (eff ${result.effectiveBits}-bit)"
-                    else "— (lossy)"
+                    else "— (lossy)",
+                    "true_bits"
                 )
-                MetaRow("Channels", if (result.channels == 2) "2 (Stereo)" else "${result.channels}")
-                MetaRow("Duration", formatDuration(result.durationSeconds))
-                MetaRow("File Size", formatFileSizeCompact(result.fileSizeBytes))
-                MetaRow("Total Samples", formatSampleCount(result.totalSamples))
-                MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless")
-                MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" })
+                MetaRow("Channels", if (result.channels == 2) "2 (Stereo)" else "${result.channels}", "correlation")
+                MetaRow("Duration", formatDuration(result.durationSeconds), "total_samples")
+                MetaRow("File Size", formatFileSizeCompact(result.fileSizeBytes), "bitrate_size")
+                MetaRow("Total Samples", formatSampleCount(result.totalSamples), "total_samples")
+                MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless", "bitrate_size")
+                MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" }, "encoder_tag")
                 if (result.hasExtendedStats) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
@@ -502,8 +504,8 @@ fun MetadataPanel(
                         color = dynTheme.accent,
                         modifier = Modifier.glossaryTrigger("silence_gaps")
                     )
-                    MetaRow("Leading Silence", String.format(Locale.US, "%.2f s", result.leadingSilenceSec))
-                    MetaRow("Trailing Silence", String.format(Locale.US, "%.2f s", result.trailingSilenceSec))
+                    MetaRow("Leading Silence", String.format(Locale.US, "%.2f s", result.leadingSilenceSec), "silence_gaps")
+                    MetaRow("Trailing Silence", String.format(Locale.US, "%.2f s", result.trailingSilenceSec), "silence_gaps")
                     val gapText = if (result.internalGapCount > 0) {
                         val at = if (result.longestGapStartSec >= 0.0) {
                             " @ ${formatPreciseTime(result.longestGapStartSec)}"
@@ -512,7 +514,7 @@ fun MetadataPanel(
                     } else {
                         "None"
                     }
-                    MetaRow("Internal Gaps (≥ 0.5 s)", gapText)
+                    MetaRow("Internal Gaps (≥ 0.5 s)", gapText, "silence_gaps")
                 }
             }
         }
@@ -615,9 +617,11 @@ private fun formatSampleCount(samples: Long): String {
 }
 
 @Composable
-private fun MetaRow(label: String, value: String) {
+private fun MetaRow(label: String, value: String, glossaryKey: String? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (glossaryKey != null) Modifier.glossaryTrigger(glossaryKey) else Modifier),
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Text(label, style = MaterialTheme.typography.bodyMedium, color = QAudioColors.TextSecondary)

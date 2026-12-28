@@ -424,37 +424,43 @@ fun NullTestDialog(
                                         NullMetricCell(
                                             "TIME OFFSET",
                                             offsetStr,
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "time_offset"
                                         )
                                         NullMetricCell(
                                             "GAIN DIFF",
                                             String.format(Locale.US, "%+.2f dB", r.gainDiffDb),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "gain_diff"
                                         )
                                     }
                                     Row(modifier = Modifier.fillMaxWidth()) {
                                         NullMetricCell(
                                             "RESIDUAL PEAK",
                                             String.format(Locale.US, "%.1f dBFS", r.residualPeakDbfs),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "residual_levels"
                                         )
                                         NullMetricCell(
                                             "RESIDUAL RMS",
                                             String.format(Locale.US, "%.1f dBFS", r.residualRmsDbfs),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "residual_levels"
                                         )
                                     }
                                     Row(modifier = Modifier.fillMaxWidth()) {
                                         NullMetricCell(
                                             "POLARITY",
                                             if (r.isPolarityInverted) "Inverted (Corrected)" else "In-Phase",
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "polarity_phase"
                                         )
                                         val overlapSec = r.overlapDurationSeconds.toInt().coerceAtLeast(0)
                                         NullMetricCell(
                                             "OVERLAP",
                                             String.format(Locale.US, "%d:%02d", overlapSec / 60, overlapSec % 60),
-                                            modifier = Modifier.weight(1f)
+                                            modifier = Modifier.weight(1f),
+                                            glossaryKey = "null_overlap"
                                         )
                                     }
                                 }

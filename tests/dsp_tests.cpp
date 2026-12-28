@@ -609,6 +609,41 @@ int main() {
         assert(res.detectedCutoffHz >= 15500.0f && res.detectedCutoffHz <= 16500.0f);
     }
 
+    // 27) 48 kHz lossless CD master with steep anti-aliasing roll-off at 20.5 kHz (like Jaavedaan Hai ALAC)
+    // MUST stay CD_QUALITY and NOT be downgraded to LOSSY_TRANSCODE by the shelf-drop detector.
+    {
+        qaudio::SpectrogramData cd48;
+        cd48.maxFreqHz = 24000.0f;
+        cd48.timeColumns = 40;
+        cd48.freqBins = 512;
+        cd48.peakSpectrumDb.assign(cd48.freqBins, -120.0f);
+        cd48.meanSpectrumDb.assign(cd48.freqBins, -120.0f);
+        cd48.magnitudesDb.assign(static_cast<size_t>(cd48.timeColumns) * cd48.freqBins, -120.0f);
+        for (int b = 0; b < cd48.freqBins; ++b) {
+            float f = (static_cast<float>(b) / (cd48.freqBins - 1)) * 24000.0f;
+            if (f <= 20300.0f) {
+                cd48.peakSpectrumDb[b] = -40.0f;
+                cd48.meanSpectrumDb[b] = -68.0f;
+                for (int c = 0; c < cd48.timeColumns; ++c) {
+                    cd48.magnitudesDb[static_cast<size_t>(c) * cd48.freqBins + b] = -68.0f;
+                }
+            } else if (f <= 21600.0f) {
+                cd48.peakSpectrumDb[b] = -62.0f;
+                cd48.meanSpectrumDb[b] = -82.0f;
+                for (int c = 0; c < cd48.timeColumns; ++c) {
+                    cd48.magnitudesDb[static_cast<size_t>(c) * cd48.freqBins + b] =
+                        (c % 3 == 0) ? -65.0f : -118.0f;
+                }
+            }
+        }
+        qaudio::CutoffDetector cd;
+        auto res = cd.analyze(cd48, 48000, true);
+        std::cout << "[Test 27] 48k CD anti-alias cutoff=" << res.detectedCutoffHz
+                  << " Hz verdict=" << static_cast<int>(res.verdict) << "\n";
+        assert(res.verdict == qaudio::ForensicVerdict::CD_QUALITY);
+        assert(res.detectedCutoffHz >= 20500.0f);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }
