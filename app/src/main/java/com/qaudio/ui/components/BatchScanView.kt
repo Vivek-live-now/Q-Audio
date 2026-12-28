@@ -199,6 +199,27 @@ private fun verdictAccentColor(verdict: ForensicVerdict): Color = when (verdict)
     ForensicVerdict.LOSSY_TRANSCODE, ForensicVerdict.FAKE_24BIT -> QAudioColors.StatusDanger
 }
 
+private fun shortFriendlyCodec(rawCodec: String): String {
+    val c = rawCodec.trim().lowercase(Locale.US)
+    return when {
+        c.startsWith("mp3") -> "MP3"
+        c == "flac" -> "FLAC"
+        c == "alac" -> "ALAC"
+        c == "aac" -> "AAC"
+        c == "opus" -> "Opus"
+        c == "vorbis" -> "OGG"
+        c == "ape" -> "APE"
+        c == "wavpack" -> "WV"
+        c.startsWith("dsd_") -> "DSD"
+        c.startsWith("pcm_") -> "PCM"
+        c.isBlank() -> "AUDIO"
+        else -> rawCodec.uppercase(Locale.US)
+    }
+}
+
+private fun formatClipsCompact(count: Int): String =
+    String.format(Locale.US, "%,d %s", count, if (count == 1) "clip" else "clips")
+
 private fun isLossyCodecHint(item: BatchScanItem): Boolean {
     if (item.isLosslessCodec) return false
     val c = item.codecName.lowercase(Locale.US)
@@ -1198,14 +1219,14 @@ private fun BatchTrackItemRow(
         return
     }
 
-    // Rich Card with lazy thumbnail, verdict edge stripe, and mini cutoff ceiling bar
+    // Rich Card with lazy per-track thumbnail, verdict edge stripe, and mini cutoff ceiling bar
     val context = LocalContext.current
-    var thumb by remember(item.uri, folderKey) {
-        mutableStateOf<ImageBitmap?>(AlbumArtCache.getCached(item.uri, folderKey))
+    var thumb by remember(item.uri) {
+        mutableStateOf<ImageBitmap?>(AlbumArtCache.getCached(item.uri))
     }
-    LaunchedEffect(item.uri, folderKey) {
+    LaunchedEffect(item.uri) {
         if (thumb == null) {
-            thumb = AlbumArtCache.loadThumbnail(context, item.uri, folderKey)
+            thumb = AlbumArtCache.loadThumbnail(context, item.uri)
         }
     }
 
@@ -1315,13 +1336,14 @@ private fun BatchTrackItemRow(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val shortCodec = shortFriendlyCodec(item.codecName)
                         val bitLabel = if (isLossyCodecHint(item)) {
-                            String.format(Locale.US, "%s %.1fk Lossy", item.codecName.uppercase(Locale.US), item.sampleRate / 1000f)
+                            String.format(Locale.US, "%s %.1fk Lossy", shortCodec, item.sampleRate / 1000f)
                         } else {
                             String.format(
                                 Locale.US,
                                 "%s %.1fk %d/%db",
-                                item.codecName.uppercase(Locale.US),
+                                shortCodec,
                                 item.sampleRate / 1000f,
                                 item.effectiveBits,
                                 item.containerBits
@@ -1363,7 +1385,7 @@ private fun BatchTrackItemRow(
                         )
                         if (item.clippedSamples > 0) {
                             Text(
-                                text = "${item.clippedSamples} clips",
+                                text = formatClipsCompact(item.clippedSamples),
                                 style = MonoReadoutStyle,
                                 fontSize = 10.sp,
                                 color = QAudioColors.StatusDanger,

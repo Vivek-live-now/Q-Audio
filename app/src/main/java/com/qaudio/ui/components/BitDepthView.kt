@@ -636,10 +636,13 @@ fun FrequencyBandSummaryCard(
     if (!result.hasExtendedStats) return
     val dynTheme = LocalDynamicLabTheme.current
     val liveActive = isPlaying || playbackProgress > 0.001f
+    val bandTimeline = remember(result, dbFloor) {
+        computeBandEnergyTimeline(result, dbFloor)
+    }
     val smoothedLive = remember(result) { floatArrayOf(-120f, -120f, -120f, -120f) }
-    val liveDb = remember(result, playbackProgress, dbFloor, liveActive) {
-        if (!liveActive) null
-        else computeLiveBandEnergy(result, playbackProgress, dbFloor)?.also { raw ->
+    val liveDb = remember(bandTimeline, result.timeColumns, playbackProgress, liveActive) {
+        if (!liveActive || bandTimeline == null || result.timeColumns <= 0) null
+        else lookupLiveBandEnergy(bandTimeline, result.timeColumns, playbackProgress).also { raw ->
             for (i in 0 until 4) {
                 val prev = smoothedLive[i]
                 val target = raw[i]
@@ -725,7 +728,7 @@ fun FrequencyBandSummaryCard(
                     ) {
                         Text(label, style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
                         Text(
-                            text = if (displayDb <= -119f) "—" else String.format(Locale.US, "%.1f dB", displayDb),
+                            text = formatBandDb(displayDb, decimals = 1),
                             style = MonoReadoutStyle,
                             fontSize = 11.sp,
                             color = if (liveDb != null && displayDb > avgDb + 1.5f) dynTheme.accent else QAudioColors.TextPrimary

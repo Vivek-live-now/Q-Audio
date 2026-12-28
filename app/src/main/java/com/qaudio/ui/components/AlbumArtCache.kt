@@ -13,35 +13,23 @@ import kotlinx.coroutines.withContext
 import java.util.Collections
 
 /**
- * Lightweight lazy thumbnail cache for Folder Audit.
- * Keeps ~120 96x96 ImageBitmaps in memory (~4 MB max) with folder-level cover fallback
- * so album folders avoid decoding identical art repeatedly.
+ * Lightweight per-track lazy thumbnail cache for Folder Audit.
+ * Keeps up to 160 96x96 RGB_565 ImageBitmaps (~3 MB max).
+ * Strictly keyed per track URI so mixed-album folders never share wrong art.
  */
 object AlbumArtCache {
-    private const val MAX_ENTRIES = 120
+    private const val MAX_ENTRIES = 160
     private const val THUMB_PX = 96
-    private const val MAX_MISSES = 2000
+    private const val MAX_MISSES = 4000
 
     private val trackCache = LruCache<String, ImageBitmap>(MAX_ENTRIES)
-    private val folderCache = LruCache<String, ImageBitmap>(MAX_ENTRIES)
     private val missingUris: MutableSet<String> = Collections.synchronizedSet(LinkedHashSet())
 
-    fun getCached(uri: Uri, folderKey: String): ImageBitmap? {
+    fun getCached(uri: Uri): ImageBitmap? = trackCache.get(uri.toString())
+
+    suspend fun loadThumbnail(context: Context, uri: Uri): ImageBitmap? {
         val uKey = uri.toString()
         trackCache.get(uKey)?.let { return it }
-        if (folderKey.isNotBlank()) {
-            folderCache.get(folderKey)?.let { return it }
-        }
-        return null
-    }
-
-    suspend fun loadThumbnail(
-        context: Context,
-        uri: Uri,
-        folderKey: String
-    ): ImageBitmap? {
-        val uKey = uri.toString()
-        getCached(uri, folderKey)?.let { return it }
         if (missingUris.contains(uKey)) return null
 
         val appCtx = context.applicationContext
@@ -50,9 +38,6 @@ object AlbumArtCache {
             if (bmp != null) {
                 val img = bmp.asImageBitmap()
                 trackCache.put(uKey, img)
-                if (folderKey.isNotBlank() && folderCache.get(folderKey) == null) {
-                    folderCache.put(folderKey, img)
-                }
                 img
             } else {
                 synchronized(missingUris) {
@@ -62,8 +47,7 @@ object AlbumArtCache {
                     }
                     missingUris.add(uKey)
                 }
-                // Check again if sibling track populated folder cache while we decoded
-                if (folderKey.isNotBlank()) folderCache.get(folderKey) else null
+                null
             }
         }
     }

@@ -46,6 +46,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AudioFile
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
@@ -169,6 +170,11 @@ fun InspectScreen(viewModel: InspectViewModel) {
     var showOverflowMenu by remember { mutableStateOf(false) }
     var isFullScreen by remember { mutableStateOf(false) }
     var activeGlossaryKey by remember { mutableStateOf<String?>(null) }
+    var hideAuditBanner by remember { mutableStateOf(false) }
+
+    LaunchedEffect(batchDialogVisible) {
+        if (batchDialogVisible) hideAuditBanner = false
+    }
 
     BackHandler(enabled = isFullScreen) {
         isFullScreen = false
@@ -550,6 +556,79 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         containerColor = Color.Transparent
                     )
                 )
+            },
+            bottomBar = {
+                val showAuditBar = !hideAuditBanner &&
+                    !batchDialogVisible &&
+                    (batchScanState is BatchScanUiState.Scanning || batchScanState is BatchScanUiState.Complete)
+                if (showAuditBar) {
+                    val pillText = when (val b = batchScanState) {
+                        is BatchScanUiState.Scanning -> when {
+                            b.isDiscovering -> "Audit: Finding files (${b.discoveredCount})…"
+                            b.isPaused -> "Audit Paused • ${b.currentIndex}/${b.totalCount}"
+                            else -> "Auditing ${b.currentIndex}/${b.totalCount}"
+                        }
+                        is BatchScanUiState.Complete -> {
+                            val flg = b.items.count {
+                                it.verdict == com.qaudio.nativebridge.ForensicVerdict.UPSAMPLED_CD ||
+                                    it.verdict == com.qaudio.nativebridge.ForensicVerdict.LOSSY_TRANSCODE ||
+                                    it.verdict == com.qaudio.nativebridge.ForensicVerdict.FAKE_24BIT
+                            }
+                            if (flg > 0) "Audit: ${b.items.size} tracks · $flg flagged"
+                            else "Audit: ${b.items.size} tracks"
+                        }
+                        else -> ""
+                    }
+                    Surface(
+                        onClick = { viewModel.openBatchDialog() },
+                        color = Color(0xF0111B24),
+                        border = BorderStroke(1.dp, animatedTheme.accent.copy(alpha = 0.28f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = animatedTheme.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = pillText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = QAudioColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "View",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = animatedTheme.accent,
+                                fontWeight = FontWeight.Bold
+                            )
+                            IconButton(
+                                onClick = { hideAuditBanner = true },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Hide Audit Bar",
+                                    tint = QAudioColors.TextSecondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
             }
         ) { innerPadding ->
             Box(
@@ -841,58 +920,6 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         }
                     }
                 }
-                }
-
-                // Floating pill to jump back to minimized or background-running Folder Audit
-                if (!batchDialogVisible && (batchScanState is BatchScanUiState.Scanning || batchScanState is BatchScanUiState.Complete)) {
-                    val pillText = when (val b = batchScanState) {
-                        is BatchScanUiState.Scanning -> when {
-                            b.isDiscovering -> "Audit: Finding files (${b.discoveredCount})…"
-                            b.isPaused -> "Audit Paused • ${b.currentIndex}/${b.totalCount} — View"
-                            else -> "Auditing ${b.currentIndex}/${b.totalCount} — View"
-                        }
-                        is BatchScanUiState.Complete -> {
-                            val flg = b.items.count {
-                                it.verdict == com.qaudio.nativebridge.ForensicVerdict.UPSAMPLED_CD ||
-                                    it.verdict == com.qaudio.nativebridge.ForensicVerdict.LOSSY_TRANSCODE ||
-                                    it.verdict == com.qaudio.nativebridge.ForensicVerdict.FAKE_24BIT
-                            }
-                            if (flg > 0) "Audit: ${b.items.size} tracks · $flg flagged — View"
-                            else "Audit: ${b.items.size} tracks — View"
-                        }
-                        else -> ""
-                    }
-                    Surface(
-                        onClick = { viewModel.openBatchDialog() },
-                        shape = RoundedCornerShape(50),
-                        color = Color(0xEE14202A),
-                        border = BorderStroke(1.dp, animatedTheme.accent.copy(alpha = 0.55f)),
-                        shadowElevation = 6.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 14.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.FolderOpen,
-                                contentDescription = null,
-                                tint = animatedTheme.accent,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Text(
-                                text = pillText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = QAudioColors.TextPrimary,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
                 }
             }
         }

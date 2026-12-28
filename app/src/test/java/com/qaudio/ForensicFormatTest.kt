@@ -7,6 +7,7 @@ import com.qaudio.nativebridge.formatFriendlyCodec
 import com.qaudio.nativebridge.parseReplayGainTagDb
 import com.qaudio.ui.components.computeLiveBandEnergy
 import com.qaudio.ui.components.cutoffFraction
+import com.qaudio.ui.components.formatBandDb
 import com.qaudio.ui.components.formatEtaMs
 import com.qaudio.ui.components.verdictSeverityRank
 import com.qaudio.ui.export.csvEscape
@@ -96,5 +97,8 @@ class ForensicFormatTest {
         assertEquals(-120.0f, bands[0], 0.01f)
         assertEquals(-120.0f, bands[1], 0.01f)
         assertEquals(-120.0f, bands[3], 0.01f)
+        assertEquals("0.0 dB", formatBandDb(-0.02f, decimals = 1))
+        assertEquals("0", formatBandDb(-0.2f, decimals = 0))
+        assertEquals("—", formatBandDb(-120f, decimals = 1))
     }
 }

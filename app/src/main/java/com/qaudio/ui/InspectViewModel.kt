@@ -819,20 +819,42 @@ class InspectViewModel : ViewModel() {
         val items = batchItemsSnapshot
         val skipped = batchSkippedSnapshot
         if (items.isEmpty() && skipped.isEmpty()) return
+        val nowMs = System.currentTimeMillis()
         FolderReportStore.saveReport(
             appCtx,
             SavedFolderReport(
                 id = reportId,
                 folderName = batchActiveFolder,
                 folderTreeUri = batchActiveTreeUri,
-                savedAtMs = System.currentTimeMillis(),
+                savedAtMs = nowMs,
                 isPartial = isPartial,
                 totalDiscovered = batchTotalDiscovered.coerceAtLeast(items.size + skipped.size),
                 items = items,
                 skippedItems = skipped
             )
         )
-        _savedReports.value = FolderReportStore.listReports(appCtx)
+        // Update saved report list in memory instead of re-parsing all JSON files from disk every 10 tracks
+        val meta = SavedReportMeta(
+            id = reportId,
+            folderName = batchActiveFolder,
+            folderTreeUri = batchActiveTreeUri,
+            savedAtMs = nowMs,
+            totalTracks = items.size,
+            hiResCount = items.count { it.verdict == ForensicVerdict.TRUE_HIRES },
+            cdCount = items.count { it.verdict == ForensicVerdict.CD_QUALITY },
+            flaggedCount = items.count {
+                it.verdict == ForensicVerdict.UPSAMPLED_CD ||
+                    it.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
+                    it.verdict == ForensicVerdict.FAKE_24BIT
+            },
+            clippedCount = items.count { it.clippedSamples > 0 || it.truePeakDbtp > 0.0f },
+            skippedCount = skipped.size,
+            isPartial = isPartial,
+            totalSizeBytes = items.sumOf { it.fileSizeBytes }
+        )
+        val updated = (_savedReports.value.filterNot { it.id == reportId } + meta)
+            .sortedByDescending { it.savedAtMs }
+        _savedReports.value = updated
     }
 
     fun openBatchItem(context: Context, itemUri: Uri, allItems: List<BatchScanItem>) {

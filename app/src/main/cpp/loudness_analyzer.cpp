@@ -13,12 +13,14 @@ constexpr float kFlatTopFloor = 0.98f;          // ~ -0.18 dBFS
 constexpr float kFlatTopMaxDelta = 0.0005f;
 constexpr float kSilenceThreshold = 0.001f;     // -60 dBFS
 
-// 64-tap (4 phases x 16 taps) Kaiser-windowed sinc 4x polyphase FIR interpolator (beta=5.5, fc=0.125)
-constexpr float kTruePeakFir[4][16] = {
-    { -0.000362384f, 0.001572670f, -0.004111622f, 0.008733719f, -0.016609698f, 0.030113478f, -0.056339170f, 0.135027354f, 0.974116379f, -0.102922539f, 0.047700677f, -0.025975972f, 0.014241118f, -0.007329842f, 0.003315626f, -0.001169794f },
-    { -0.001384007f, 0.004968769f, -0.012160921f, 0.024959515f, -0.046637131f, 0.084429174f, -0.162708786f, 0.463425617f, 0.780168736f, -0.198258925f, 0.098347140f, -0.054114982f, 0.029368612f, -0.014738319f, 0.006362836f, -0.002027329f },
-    { -0.002027329f, 0.006362836f, -0.014738319f, 0.029368612f, -0.054114982f, 0.098347140f, -0.198258925f, 0.780168736f, 0.463425617f, -0.162708786f, 0.084429174f, -0.046637131f, 0.024959515f, -0.012160921f, 0.004968769f, -0.001384007f },
+// Reversed 64-tap (4 phases x 16 taps) Kaiser-windowed sinc 4x polyphase FIR (beta=5.5, fc=0.125)
+// Ordered oldest->newest for contiguous branchless SIMD dot products.
+// Max L1 norm across all 4 phases is 1.984061 (< 2.0f).
+constexpr float kTruePeakFirRev[4][16] = {
     { -0.001169794f, 0.003315626f, -0.007329842f, 0.014241118f, -0.025975972f, 0.047700677f, -0.102922539f, 0.974116379f, 0.135027354f, -0.056339170f, 0.030113478f, -0.016609698f, 0.008733719f, -0.004111622f, 0.001572670f, -0.000362384f },
+    { -0.002027329f, 0.006362836f, -0.014738319f, 0.029368612f, -0.054114982f, 0.098347140f, -0.198258925f, 0.780168736f, 0.463425617f, -0.162708786f, 0.084429174f, -0.046637131f, 0.024959515f, -0.012160921f, 0.004968769f, -0.001384007f },
+    { -0.001384007f, 0.004968769f, -0.012160921f, 0.024959515f, -0.046637131f, 0.084429174f, -0.162708786f, 0.463425617f, 0.780168736f, -0.198258925f, 0.098347140f, -0.054114982f, 0.029368612f, -0.014738319f, 0.006362836f, -0.002027329f },
+    { -0.000362384f, 0.001572670f, -0.004111622f, 0.008733719f, -0.016609698f, 0.030113478f, -0.056339170f, 0.135027354f, 0.974116379f, -0.102922539f, 0.047700677f, -0.025975972f, 0.014241118f, -0.007329842f, 0.003315626f, -0.001169794f },
 };
 } // namespace
 
@@ -93,12 +95,14 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     bandSqMid_ = 0.0;
     bandSqTreble_ = 0.0;
 
-    for (int i = 0; i < kTpTaps; ++i) {
+    for (int i = 0; i < kTpTaps * 2; ++i) {
         histL_[i] = 0.0f;
         histR_[i] = 0.0f;
     }
     histPosL_ = 0;
     histPosR_ = 0;
+    tpActiveL_ = 0;
+    tpActiveR_ = 0;
 }
 
 LoudnessAnalyzer::Biquad LoudnessAnalyzer::makeLowpass(double fs, double fc, double q) {
@@ -161,32 +165,49 @@ void LoudnessAnalyzer::initKWeightingFilters() {
     }
 }
 
-void LoudnessAnalyzer::updateTruePeak(float sample, float hist[kTpTaps], int& histPos, uint64_t frameIdx) {
+void LoudnessAnalyzer::updateTruePeak(
+    float sample,
+    float hist[kTpTaps * 2],
+    int& histPos,
+    int& tpActive,
+    uint64_t frameIdx
+) {
     hist[histPos] = sample;
+    hist[histPos + kTpTaps] = sample;
 
-    bool hasIntersampleOver = false;
-    for (int phase = 0; phase < 4; ++phase) {
-        const float* coef = kTruePeakFir[phase];
-        float acc = 0.0f;
-        int idx = histPos;
-        for (int k = 0; k < kTpTaps; ++k) {
-            acc += coef[k] * hist[idx];
-            if (--idx < 0) idx = kTpTaps - 1;
-        }
-        float v = std::abs(acc);
-        if (v > maxTruePeak_) {
-            maxTruePeak_ = v;
-            maxTruePeakFrame_ = (frameIdx >= 8) ? (frameIdx - 8) : 0;
-        }
-        if (phase > 0 && v > 1.0f) {
-            hasIntersampleOver = true;
-        }
-    }
-    if (hasIntersampleOver && std::abs(sample) <= 1.0f) {
-        intersampleOvers_++;
+    // Exact L1-norm skip bound: max phase L1 = 1.984061 < 2.0f.
+    // If all 16 samples in the window satisfy |s| <= 0.5 * min(maxTruePeak_, 1.0f),
+    // no phase output can exceed maxTruePeak_ or 1.0f (intersample over).
+    const float skipThresh = std::min(maxTruePeak_, 1.0f) * 0.5f;
+    if (std::abs(sample) > skipThresh) {
+        tpActive = kTpTaps;
     }
 
-    histPos = (histPos + 1) % kTpTaps;
+    if (tpActive > 0) {
+        const float* x = hist + (histPos + 1); // contiguous oldest -> newest
+        bool hasIntersampleOver = false;
+        for (int phase = 0; phase < 4; ++phase) {
+            const float* coef = kTruePeakFirRev[phase];
+            float acc = 0.0f;
+            for (int k = 0; k < kTpTaps; ++k) {
+                acc += coef[k] * x[k];
+            }
+            float v = std::abs(acc);
+            if (v > maxTruePeak_) {
+                maxTruePeak_ = v;
+                maxTruePeakFrame_ = (frameIdx >= 8) ? (frameIdx - 8) : 0;
+            }
+            if (phase > 0 && v > 1.0f) {
+                hasIntersampleOver = true;
+            }
+        }
+        if (hasIntersampleOver && std::abs(sample) <= 1.0f) {
+            intersampleOvers_++;
+        }
+        tpActive--;
+    }
+
+    histPos = (histPos + 1) & (kTpTaps - 1);
 }
 
 void LoudnessAnalyzer::updateClipState(float sample, ClipChannelState& state, uint64_t frameIdx) {
@@ -297,9 +318,9 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             updateClipState(r, clipStateR_, frameIdx);
         }
 
-        updateTruePeak(l, histL_, histPosL_, frameIdx);
+        updateTruePeak(l, histL_, histPosL_, tpActiveL_, frameIdx);
         if (stereo) {
-            updateTruePeak(r, histR_, histPosR_, frameIdx);
+            updateTruePeak(r, histR_, histPosR_, tpActiveR_, frameIdx);
         }
 
         // Silence & internal gap tracking

@@ -148,15 +148,17 @@ private:
     double bandSqMid_ = 0.0;
     double bandSqTreble_ = 0.0;
 
-    // 16-tap circular history per channel for 64-tap 4x polyphase FIR True Peak
-    float histL_[kTpTaps] = {};
-    float histR_[kTpTaps] = {};
+    // Doubled 16-tap history per channel for branchless SIMD 64-tap 4x polyphase FIR True Peak
+    float histL_[kTpTaps * 2] = {};
+    float histR_[kTpTaps * 2] = {};
     int histPosL_ = 0;
     int histPosR_ = 0;
+    int tpActiveL_ = 0;
+    int tpActiveR_ = 0;
 
     void initKWeightingFilters();
     void initBandSplitFilters();
-    void updateTruePeak(float sample, float hist[kTpTaps], int& histPos, uint64_t frameIdx);
+    void updateTruePeak(float sample, float hist[kTpTaps * 2], int& histPos, int& tpActive, uint64_t frameIdx);
     void updateClipState(float sample, ClipChannelState& state, uint64_t frameIdx);
     static Biquad makeLowpass(double fs, double fc, double q);
     static int32_t computeDrScore(

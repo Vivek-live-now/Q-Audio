@@ -49,9 +49,103 @@ import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * Formats a relative band dB value without ugly negative zero ("-0.0" -> "0.0").
+ */
+fun formatBandDb(db: Float, decimals: Int = 1): String {
+    if (db <= -119f) return "—"
+    val clean = if (abs(db) < if (decimals == 0) 0.5f else 0.05f) 0f else db
+    return if (decimals == 0) {
+        String.format(Locale.US, "%.0f", clean)
+    } else {
+        String.format(Locale.US, "%.1f dB", clean)
+    }
+}
+
+/**
+ * Precomputes relative 4-band energy share (dB) for every spectrogram column once per track.
+ * Layout: row-major [col * 4 + band], bands = Sub (<30 Hz), Bass (30–250 Hz), Mid (250–4k Hz), Treble (>4k Hz).
+ * Eliminates thousands of Math.pow() calls per 60 fps frame on the UI thread.
+ */
+fun computeBandEnergyTimeline(
+    result: NativeAnalysisResult,
+    dbFloor: Float
+): FloatArray? {
+    val cols = result.timeColumns
+    val bins = result.freqBins
+    val data = result.spectrogramDb
+    if (cols <= 0 || bins <= 0 || data.size < cols * bins || result.maxFreqHz <= 0f) return null
+
+    val denom = (bins - 1).coerceAtLeast(1).toFloat()
+    val bSubEnd = ((30f / result.maxFreqHz) * denom).toInt().coerceIn(0, bins)
+    val bBassEnd = ((250f / result.maxFreqHz) * denom).toInt().coerceIn(bSubEnd, bins)
+    val bMidEnd = ((4000f / result.maxFreqHz) * denom).toInt().coerceIn(bBassEnd, bins)
+
+    val out = FloatArray(cols * 4)
+    val threshDb = dbFloor + 0.5f
+
+    for (c in 0 until cols) {
+        val base = c * bins
+        var pSub = 0.0
+        var pBass = 0.0
+        var pMid = 0.0
+        var pTreb = 0.0
+        for (b in 0 until bSubEnd) {
+            val db = data[base + b]
+            if (db > threshDb) pSub += 10.0.pow(db.toDouble() / 10.0)
+        }
+        for (b in bSubEnd until bBassEnd) {
+            val db = data[base + b]
+            if (db > threshDb) pBass += 10.0.pow(db.toDouble() / 10.0)
+        }
+        for (b in bBassEnd until bMidEnd) {
+            val db = data[base + b]
+            if (db > threshDb) pMid += 10.0.pow(db.toDouble() / 10.0)
+        }
+        for (b in bMidEnd until bins) {
+            val db = data[base + b]
+            if (db > threshDb) pTreb += 10.0.pow(db.toDouble() / 10.0)
+        }
+        val total = pSub + pBass + pMid + pTreb
+        val oBase = c * 4
+        if (total <= 1e-18) {
+            out[oBase] = -120f
+            out[oBase + 1] = -120f
+            out[oBase + 2] = -120f
+            out[oBase + 3] = -120f
+        } else {
+            out[oBase] = if (pSub / total <= 1e-12) -120f else (10.0 * log10(pSub / total)).toFloat().coerceIn(-120f, 0f)
+            out[oBase + 1] = if (pBass / total <= 1e-12) -120f else (10.0 * log10(pBass / total)).toFloat().coerceIn(-120f, 0f)
+            out[oBase + 2] = if (pMid / total <= 1e-12) -120f else (10.0 * log10(pMid / total)).toFloat().coerceIn(-120f, 0f)
+            out[oBase + 3] = if (pTreb / total <= 1e-12) -120f else (10.0 * log10(pTreb / total)).toFloat().coerceIn(-120f, 0f)
+        }
+    }
+    return out
+}
+
+/**
+ * O(1) interpolated lookup into a precomputed BandEnergyTimeline.
+ */
+fun lookupLiveBandEnergy(
+    timeline: FloatArray,
+    timeColumns: Int,
+    progress: Float
+): FloatArray {
+    val posF = progress.coerceIn(0f, 1f) * (timeColumns - 1).coerceAtLeast(1)
+    val c0 = posF.toInt().coerceIn(0, timeColumns - 1)
+    val c1 = (c0 + 1).coerceAtMost(timeColumns - 1)
+    val t = posF - c0
+    val b0 = c0 * 4
+    val b1 = c1 * 4
+    return FloatArray(4) { i ->
+        timeline[b0 + i] + (timeline[b1 + i] - timeline[b0 + i]) * t
+    }
+}
 
 /**
  * Computes live relative 4-band energy (dB share of total frame power)
@@ -63,41 +157,8 @@ fun computeLiveBandEnergy(
     progress: Float,
     dbFloor: Float
 ): FloatArray? {
-    val cols = result.timeColumns
-    val bins = result.freqBins
-    val data = result.spectrogramDb
-    if (cols <= 0 || bins <= 0 || data.size < cols * bins || result.maxFreqHz <= 0f) return null
-
-    val posF = progress.coerceIn(0f, 1f) * (cols - 1).coerceAtLeast(1)
-    val col0 = posF.toInt().coerceIn(0, cols - 1)
-    val col1 = (col0 + 1).coerceAtMost(cols - 1)
-    val lerpT = posF - col0
-    val base0 = col0 * bins
-    val base1 = col1 * bins
-    val denom = (bins - 1).coerceAtLeast(1).toFloat()
-
-    val bandPow = DoubleArray(4)
-    for (b in 0 until bins) {
-        val db = (data[base0 + b] + (data[base1 + b] - data[base0 + b]) * lerpT).coerceAtLeast(dbFloor)
-        val linPow = if (db <= dbFloor + 0.5f) 0.0 else 10.0.pow(db.toDouble() / 10.0)
-        val fHz = (b.toFloat() / denom) * result.maxFreqHz
-        val idx = when {
-            fHz < 30f -> 0
-            fHz < 250f -> 1
-            fHz < 4000f -> 2
-            else -> 3
-        }
-        bandPow[idx] += linPow
-    }
-
-    val total = bandPow[0] + bandPow[1] + bandPow[2] + bandPow[3]
-    if (total <= 1e-18) {
-        return floatArrayOf(-120f, -120f, -120f, -120f)
-    }
-    return FloatArray(4) { i ->
-        val ratio = bandPow[i] / total
-        if (ratio <= 1e-12) -120f else (10.0 * log10(ratio)).toFloat().coerceIn(-120f, 0f)
-    }
+    val tl = computeBandEnergyTimeline(result, dbFloor) ?: return null
+    return lookupLiveBandEnergy(tl, result.timeColumns, progress)
 }
 
 private data class LiveFrameStats(
@@ -185,6 +246,9 @@ fun LivePlaybackStrip(
     val dynTheme = LocalDynamicLabTheme.current
     var dragFraction by remember(result) { mutableStateOf<Float?>(null) }
     val smoothedBands = remember(result) { FloatArray(20) }
+    val bandTimeline = remember(result, dbFloor) {
+        if (result.hasExtendedStats) computeBandEnergyTimeline(result, dbFloor) else null
+    }
 
     AnimatedVisibility(
         visible = visible,
@@ -361,28 +425,26 @@ fun LivePlaybackStrip(
                                     .height(20.dp)
                             )
                         }
-                        if (result.hasExtendedStats) {
-                            val liveBands = remember(result, activeProgress, dbFloor) {
-                                computeLiveBandEnergy(result, activeProgress, dbFloor)
+                        if (bandTimeline != null && result.timeColumns > 0) {
+                            val liveBands = remember(bandTimeline, result.timeColumns, activeProgress) {
+                                lookupLiveBandEnergy(bandTimeline, result.timeColumns, activeProgress)
                             }
-                            if (liveBands != null) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    listOf(
-                                        "Sub" to liveBands[0],
-                                        "Bass" to liveBands[1],
-                                        "Mid" to liveBands[2],
-                                        "Treb" to liveBands[3]
-                                    ).forEach { (lbl, db) ->
-                                        Text(
-                                            text = if (db <= -119f) "$lbl —" else String.format(Locale.US, "%s %.0f", lbl, db),
-                                            style = MonoReadoutStyle,
-                                            fontSize = 9.5.sp,
-                                            color = if (db >= -6f) dynTheme.accent else QAudioColors.TextSecondary
-                                        )
-                                    }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                listOf(
+                                    "Sub" to liveBands[0],
+                                    "Bass" to liveBands[1],
+                                    "Mid" to liveBands[2],
+                                    "Treb" to liveBands[3]
+                                ).forEach { (lbl, db) ->
+                                    Text(
+                                        text = if (db <= -119f) "$lbl —" else "$lbl ${formatBandDb(db, decimals = 0)}",
+                                        style = MonoReadoutStyle,
+                                        fontSize = 9.5.sp,
+                                        color = if (db >= -6f) dynTheme.accent else QAudioColors.TextSecondary
+                                    )
                                 }
                             }
                         }
