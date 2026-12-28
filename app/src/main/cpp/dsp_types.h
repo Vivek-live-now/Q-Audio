@@ -34,6 +34,10 @@ struct AudioMetadata {
     int64_t fileSizeBytes = 0;
     uint64_t totalSamples = 0;
     bool isLosslessCodec = false;
+    // FLAC embedded STREAMINFO MD5 check: 0 = N/A, 1 = MATCH, 2 = MISMATCH, 3 = MISSING/ZERO
+    int32_t flacMd5Status = 0;
+    std::string flacMd5Expected;
+    std::string flacMd5Computed;
     std::vector<std::pair<std::string, std::string>> metadataTags;
 };
 

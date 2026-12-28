@@ -134,14 +134,33 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         if (bitStats.isFake24Bit && cutoff.verdict == qaudio::ForensicVerdict::TRUE_HIRES) {
             cutoff.verdict = qaudio::ForensicVerdict::FAKE_24BIT;
             cutoff.explanation += " However, lower 8 bits are inactive (16-bit padded to 24-bit).";
+        } else if (bitStats.isFake24Bit && cutoff.verdict == qaudio::ForensicVerdict::CD_QUALITY) {
+            cutoff.explanation += " Note: stored in a zero-padded 24-bit container (16-bit active audio).";
         }
         cutoff.confidenceDetails +=
             "PCM Bit Activity\t" +
             std::to_string(bitStats.effectiveBits) + "/" + std::to_string(decoded.metadata.containerBits) +
             "-bit\t" +
             (bitStats.isFake24Bit
-                ? "Lower 8 LSBs inactive (zero-padded 16-bit); overrides TRUE HI-RES to FAKE 24-BIT."
+                ? (cutoff.verdict == qaudio::ForensicVerdict::FAKE_24BIT
+                    ? "Lower 8 LSBs inactive (zero-padded 16-bit); overrides TRUE HI-RES to FAKE 24-BIT."
+                    : "Lower 8 LSBs inactive (16-bit CD master stored inside a 24-bit container).")
                 : "LSB entropy checked alongside spectral ceiling.");
+        if (decoded.metadata.flacMd5Status > 0) {
+            std::string md5Label = (decoded.metadata.flacMd5Status == 1)
+                ? "MATCH ✓"
+                : (decoded.metadata.flacMd5Status == 2 ? "MISMATCH!" : "No MD5 tag");
+            std::string md5Detail = (decoded.metadata.flacMd5Status == 1)
+                ? ("Decoded PCM matches embedded STREAMINFO MD5 (" + decoded.metadata.flacMd5Computed + ").")
+                : (decoded.metadata.flacMd5Status == 2
+                    ? ("CORRUPT/MODIFIED! Expected " + decoded.metadata.flacMd5Expected + ", got " + decoded.metadata.flacMd5Computed + ".")
+                    : ("FLAC STREAMINFO MD5 is all zeros (computed " + decoded.metadata.flacMd5Computed + ")."));
+            cutoff.confidenceDetails += "\nFLAC MD5 Integrity\t" + md5Label + "\t" + md5Detail;
+            decoded.metadata.metadataTags.emplace_back(
+                "_QAUDIO_FLAC_MD5",
+                decoded.metadata.flacMd5Expected + "|" + decoded.metadata.flacMd5Computed
+            );
+        }
     } else {
         cutoff.confidenceDetails +=
             "PCM Bit Activity\tN/A (lossy)\tLossy codec has no native PCM bit depth; decoder outputs " +
@@ -182,17 +201,18 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
     jdoubleArray extStatsArr = env->NewDoubleArray(18);
     env->SetDoubleArrayRegion(extStatsArr, 0, 18, extStatsVals);
 
-    const jint extCountVals[7] = {
+    const jint extCountVals[8] = {
         l.strictOverSamples,
         l.clipEvents,
         l.longestClipSamples,
         l.flatTopEvents,
         l.flatTopSamples,
         l.intersampleOvers,
-        l.internalGapCount
+        l.internalGapCount,
+        decoded.metadata.flacMd5Status
     };
-    jintArray extCountArr = env->NewIntArray(7);
-    env->SetIntArrayRegion(extCountArr, 0, 7, extCountVals);
+    jintArray extCountArr = env->NewIntArray(8);
+    env->SetIntArrayRegion(extCountArr, 0, 8, extCountVals);
 
     jobjectArray tagArr = env->NewObjectArray(
         isSummary ? 0 : static_cast<jsize>(decoded.metadata.metadataTags.size()),

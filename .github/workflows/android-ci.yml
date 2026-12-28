@@ -21,6 +21,7 @@ jobs:
             app/src/main/cpp/bitdepth_analyzer.cpp \
             app/src/main/cpp/loudness_analyzer.cpp \
             app/src/main/cpp/null_test_engine.cpp \
+            app/src/main/cpp/md5_hasher.cpp \
             app/src/main/cpp/stereo_analyzer.cpp \
             -lm -o dsp_tests
           ./dsp_tests

@@ -1,4 +1,5 @@
 #include "ffmpeg_decoder.h"
+#include "md5_hasher.h"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -365,6 +366,32 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     std::vector<uint64_t> sliceOnesCount(kBitSlices * 32, 0);
     const int cBits = out.metadata.containerBits;
 
+    // Optional RFC-1321 FLAC STREAMINFO MD5 integrity verification (full analysis only)
+    bool verifyFlacMd5 = false;
+    bool hasExpectedFlacMd5 = false;
+    std::string expectedFlacMd5Hex;
+    Md5Hasher flacMd5;
+    std::vector<uint8_t> md5Buf;
+    const int md5BytesPerSample = (cBits == 16 || cBits == 24 || cBits == 32) ? (cBits / 8) : 0;
+    if (!summaryOnly && codecCtx->codec_id == AV_CODEC_ID_FLAC && md5BytesPerSample > 0) {
+        const AVCodecParameters* cp = fmtCtx->streams[streamIdx]->codecpar;
+        if (cp && cp->extradata && cp->extradata_size >= 34) {
+            const int md5Off = (cp->extradata_size >= 42 && std::memcmp(cp->extradata, "fLaC", 4) == 0) ? 26 : 18;
+            if (md5Off + 16 <= cp->extradata_size) {
+                const uint8_t* rawMd5 = cp->extradata + md5Off;
+                bool allZero = true;
+                for (int i = 0; i < 16; ++i) {
+                    if (rawMd5[i] != 0) { allZero = false; break; }
+                }
+                verifyFlacMd5 = true;
+                if (!allZero) {
+                    hasExpectedFlacMd5 = true;
+                    expectedFlacMd5Hex = Md5Hasher::toHex(rawMd5);
+                }
+            }
+        }
+    }
+
     while (av_read_frame(fmtCtx, pkt) >= 0) {
         if (pkt->stream_index == streamIdx) {
             if (avcodec_send_packet(codecCtx, pkt) >= 0) {
@@ -374,11 +401,24 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
                     frameMono.resize(frame->nb_samples);
                     frameLeft.resize(frame->nb_samples);
                     frameRight.resize(frame->nb_samples);
+                    if (verifyFlacMd5) {
+                        md5Buf.resize(static_cast<size_t>(frame->nb_samples) * chCount * md5BytesPerSample);
+                    }
+                    size_t md5Pos = 0;
                     for (int i = 0; i < frame->nb_samples; ++i) {
                         float sL = readSampleAsFloat(frame, 0, i);
                         float sR = (chCount >= 2) ? readSampleAsFloat(frame, 1, i) : sL;
                         frameLeft[i] = sL;
                         frameRight[i] = sR;
+
+                        if (verifyFlacMd5) {
+                            for (int ch = 0; ch < chCount; ++ch) {
+                                uint32_t rawU = static_cast<uint32_t>(readSampleAsRawInt(frame, ch, i, cBits));
+                                for (int k = 0; k < md5BytesPerSample; ++k) {
+                                    md5Buf[md5Pos++] = static_cast<uint8_t>((rawU >> (k * 8)) & 0xFFU);
+                                }
+                            }
+                        }
 
                         if (channelMode == 1 || channelMode == 2) {
                             frameMono[i] = (targetCh == 1) ? sR : sL;
@@ -413,6 +453,9 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
                         }
                     }
                     totalSamples += static_cast<uint64_t>(frame->nb_samples);
+                    if (verifyFlacMd5 && md5Pos > 0) {
+                        flacMd5.update(md5Buf.data(), md5Pos);
+                    }
                     fft.pushStreamSamples(frameMono.data(), frameMono.size());
                     loudnessAnalyzer.pushFrames(
                         frameLeft.data(),
@@ -441,6 +484,15 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
         out.metadata.durationSeconds = static_cast<double>(totalSamples) / out.metadata.sampleRate;
     }
     out.metadata.totalSamples = totalSamples;
+    if (verifyFlacMd5) {
+        out.metadata.flacMd5Computed = flacMd5.finalizeHex();
+        if (!hasExpectedFlacMd5) {
+            out.metadata.flacMd5Status = 3; // Missing / all-zero header MD5
+        } else {
+            out.metadata.flacMd5Expected = expectedFlacMd5Hex;
+            out.metadata.flacMd5Status = (out.metadata.flacMd5Computed == expectedFlacMd5Hex) ? 1 : 2;
+        }
+    }
     out.spectrogram = fft.finishStream();
     out.loudness = loudnessAnalyzer.finish();
     if (!summaryOnly) {

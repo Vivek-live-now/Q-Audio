@@ -714,6 +714,35 @@ object ForensicGlossaryCatalog {
                     String.format(Locale.US, "Compared %d:%02d of overlapping aligned audio.", s / 60, s % 60)
                 }
             }
+        ),
+        GlossaryEntry(
+            key = "padded_24bit",
+            title = "Zero-Padded 24-Bit CD Container",
+            category = "Bit Depth Forensics",
+            meaning = "A genuine 44.1 / 48 kHz 16-bit CD master stored inside a 24-bit file with the lower 8 bits permanently zeroed. Audio quality is still 100% lossless CD Quality — it just uses extra storage space for empty bits.",
+            targets = "Normal CD audio (not corrupted or lossy) • Only >48 kHz padded files are flagged FAKE 24-BIT",
+            liveInsight = { res, _ ->
+                res?.let {
+                    "Active ${it.effectiveBits}-bit audio inside a ${it.containerBits}-bit container (${it.verdict.label})."
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "flac_md5",
+            title = "FLAC Integrity (Embedded MD5)",
+            category = "Stream Metadata",
+            meaning = "Every standard FLAC header stores an MD5 checksum of the original uncompressed PCM samples. Q-Audio hashes the decoded audio samples and compares them byte-for-byte to verify zero bit-rot, download corruption, or silent modification.",
+            targets = "MATCH ✓ = bit-exact intact audio • MISMATCH! = corrupt or altered FLAC stream",
+            liveInsight = { res, _ ->
+                res?.let {
+                    when (it.flacMd5Status) {
+                        1 -> "MATCH ✓ — ${it.flacMd5Computed ?: ""}"
+                        2 -> "MISMATCH! Expected ${it.flacMd5Expected ?: "?"}, got ${it.flacMd5Computed ?: "?"}"
+                        3 -> "Header MD5 is all zeros (computed ${it.flacMd5Computed ?: "?"})."
+                        else -> "Applies to FLAC files only."
+                    }
+                }
+            }
         )
     )
 

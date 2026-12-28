@@ -496,6 +496,14 @@ fun MetadataPanel(
                 MetaRow("Total Samples", formatSampleCount(result.totalSamples), "total_samples")
                 MetaRow("Bitrate", if (result.bitRate > 0) "${result.bitRate / 1000} kbps" else "VBR / Lossless", "bitrate_size")
                 MetaRow("Encoder Tag", result.encoderTag.ifBlank { "None" }, "encoder_tag")
+                if (result.flacMd5Status > 0) {
+                    val md5Text = when (result.flacMd5Status) {
+                        1 -> "MATCH ✓"
+                        2 -> "MISMATCH!"
+                        else -> "No MD5 tag"
+                    }
+                    MetaRow("FLAC Integrity (MD5)", md5Text, "flac_md5")
+                }
                 if (result.hasExtendedStats) {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(

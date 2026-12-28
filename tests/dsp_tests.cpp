@@ -2,12 +2,14 @@
 #include "cutoff_detector.h"
 #include "fft_engine.h"
 #include "loudness_analyzer.h"
+#include "md5_hasher.h"
 #include "null_test_engine.h"
 #include "stereo_analyzer.h"
 
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstring>
 #include <cstdint>
 #include <iostream>
 #include <vector>
@@ -642,6 +644,22 @@ int main() {
                   << " Hz verdict=" << static_cast<int>(res.verdict) << "\n";
         assert(res.verdict == qaudio::ForensicVerdict::CD_QUALITY);
         assert(res.detectedCutoffHz >= 20500.0f);
+    }
+
+    // 28) Standalone RFC-1321 MD5 vectors (powers FLAC STREAMINFO integrity check)
+    {
+        auto hashStr = [](const char* s) -> std::string {
+            qaudio::Md5Hasher h;
+            h.update(reinterpret_cast<const uint8_t*>(s), std::strlen(s));
+            return h.finalizeHex();
+        };
+        assert(hashStr("") == "d41d8cd98f00b204e9800998ecf8427e");
+        assert(hashStr("a") == "0cc175b9c0f1b6a831c399e269772661");
+        assert(hashStr("abc") == "900150983cd24fb0d6963f7d28e17f72");
+        assert(hashStr("message digest") == "f96b697d7cb7938d525a2f31aaf161d0");
+        // Exact 56-byte boundary test
+        assert(hashStr("abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcd") == "31fcfb5165169eb55898e7e4cf34d19a");
+        std::cout << "[Test 28] RFC-1321 MD5 vectors OK\n";
     }
 
     std::cout << "All Q-Audio C++ DSP tests passed!\n";

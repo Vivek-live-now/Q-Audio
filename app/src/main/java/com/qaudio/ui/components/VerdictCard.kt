@@ -150,6 +150,40 @@ fun VerdictCard(
                         accent = dynTheme.accent,
                         onClick = { showConfidenceSheet = true }
                     )
+
+                    if (result.isPadded24BitCd) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(QAudioColors.StatusWarning.copy(alpha = 0.16f))
+                                .glossaryTrigger("padded_24bit")
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "PAD 24b",
+                                color = QAudioColors.StatusWarning,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+
+                    if (result.flacMd5Status == 2) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(QAudioColors.StatusDanger.copy(alpha = 0.2f))
+                                .glossaryTrigger("flac_md5")
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        ) {
+                            Text(
+                                text = "MD5 ERR",
+                                color = QAudioColors.StatusDanger,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
 
                 if (queueTotal > 1) {

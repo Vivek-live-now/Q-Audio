@@ -106,6 +106,16 @@ class NativeAnalysisResult(
     val flatTopSamples: Int get() = extendedCounts.getOrElse(4) { 0 }
     val intersampleOvers: Int get() = extendedCounts.getOrElse(5) { 0 }
     val internalGapCount: Int get() = extendedCounts.getOrElse(6) { 0 }
+    // FLAC embedded STREAMINFO MD5 status: 0 = N/A, 1 = MATCH, 2 = MISMATCH, 3 = MISSING/ZERO
+    val flacMd5Status: Int get() = extendedCounts.getOrElse(7) { 0 }
+    val flacMd5Expected: String?
+        get() = rawMetadataTags.firstOrNull { it.startsWith("_QAUDIO_FLAC_MD5\t") }
+            ?.substringAfter('\t')?.substringBefore('|')?.takeIf { it.isNotBlank() }
+    val flacMd5Computed: String?
+        get() = rawMetadataTags.firstOrNull { it.startsWith("_QAUDIO_FLAC_MD5\t") }
+            ?.substringAfter('\t')?.substringAfter('|', "")?.takeIf { it.isNotBlank() }
+    val isPadded24BitCd: Boolean
+        get() = isLosslessCodec && containerBits >= 24 && effectiveBits in 1..16 && verdict == ForensicVerdict.CD_QUALITY
 
     // Derived loudness & ReplayGain 2.0 (-18 LUFS reference) metrics
     val plrDb: Float get() = truePeakDbtp - integratedLufs
@@ -134,7 +144,10 @@ class NativeAnalysisResult(
         get() = rawMetadataTags.mapNotNull { entry ->
             val sep = entry.indexOf('\t')
             if (sep <= 0) null
-            else entry.substring(0, sep) to entry.substring(sep + 1)
+            else {
+                val key = entry.substring(0, sep)
+                if (key.startsWith("_QAUDIO_")) null else key to entry.substring(sep + 1)
+            }
         }
 }
 

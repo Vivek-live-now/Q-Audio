@@ -1331,13 +1331,17 @@ private fun BatchTrackItemRow(
                         val bitLabel = if (isLossyCodecHint(item)) {
                             String.format(Locale.US, "%s %.1fk Lossy", shortCodec, item.sampleRate / 1000f)
                         } else {
+                            val padTag = if (item.containerBits >= 24 && item.effectiveBits in 1..16 &&
+                                item.verdict == ForensicVerdict.CD_QUALITY
+                            ) " pad" else ""
                             String.format(
                                 Locale.US,
-                                "%s %.1fk %d/%db",
+                                "%s %.1fk %d/%db%s",
                                 shortCodec,
                                 item.sampleRate / 1000f,
                                 item.effectiveBits,
-                                item.containerBits
+                                item.containerBits,
+                                padTag
                             )
                         }
                         Text(

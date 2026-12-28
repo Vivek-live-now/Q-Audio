@@ -13,6 +13,7 @@ add_library(qaudio_native SHARED
     loudness_analyzer.cpp
     stereo_analyzer.cpp
     null_test_engine.cpp
+    md5_hasher.cpp
     ffmpeg_decoder.cpp
     qaudio_jni.cpp
 )
