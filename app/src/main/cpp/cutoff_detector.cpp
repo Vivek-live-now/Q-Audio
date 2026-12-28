@@ -122,23 +122,76 @@ CutoffAnalysis CutoffDetector::analyze(
             }
         }
 
-        // Sharp HF Shelf-Drop Detector: catches 16 kHz low-pass / sfb21 MP3 shelves where sparse
-        // quantizer bursts above the shelf keep peakSpectrumDb high and meanSpectrumDb above -110 dBFS
-        // (fooling both peak threshold and strict brickwall spike suppression).
-        if (!spikeSuppressed && nyquist >= 20000.0f && detectedCutoff >= 17500.0f) {
+        // Sharp HF Shelf-Drop Detector (Part A: log-dB time-column mean on spectrogram matrix).
+        // Linear magnitude averaging hides sparse burst artifacts (e.g. 30% bursts at -60 dB +
+        // 70% silence at -120 dB looks like -70.5 dB linear, vs -102 dB in log-dB!).
+        // Computing the log-dB mean across spectrogram columns matches what human eyes see.
+        if (!spikeSuppressed && nyquist >= 20000.0f && detectedCutoff >= 17500.0f &&
+            spec.timeColumns >= 8 && spec.freqBins >= 64 &&
+            spec.magnitudesDb.size() >= static_cast<size_t>(spec.timeColumns) * spec.freqBins) {
+            const int32_t cols = spec.timeColumns;
+            const int32_t bins = spec.freqBins;
+            std::vector<float> colMeanDb(bins, -120.0f);
+            const int32_t bStart = std::clamp(
+                static_cast<int32_t>((10500.0f / nyquist) * (bins - 1)),
+                0,
+                bins - 1
+            );
+            for (int32_t b = bStart; b < bins; ++b) {
+                double sum = 0.0;
+                for (int32_t c = 0; c < cols; ++c) {
+                    sum += static_cast<double>(spec.magnitudesDb[static_cast<size_t>(c) * bins + b]);
+                }
+                colMeanDb[b] = static_cast<float>(sum / cols);
+            }
+
             float bestFreq = 0.0f;
             float bestDrop = 0.0f;
             float bestBelow = -120.0f;
             float bestAbove = -120.0f;
-            const float scanMax = std::min(20500.0f, nyquist - 1250.0f);
+            const float scanMax = std::min(20500.0f, nyquist - 1000.0f);
             for (float f = 13000.0f; f <= scanMax; f += stepHz) {
-                const float below = bandMeanDb(meanSpec, nyquist, f - 1000.0f, f - 250.0f);
-                const float above = bandMeanDb(meanSpec, nyquist, f + 250.0f, f + 1000.0f);
-                const float prevBand = bandMeanDb(meanSpec, nyquist, f - 2000.0f, f - 1250.0f);
+                const float below = bandMeanDb(colMeanDb, nyquist, f - 800.0f, f - 150.0f);
+                const float above = bandMeanDb(colMeanDb, nyquist, f + 150.0f, f + 800.0f);
+                const float prevBand = bandMeanDb(colMeanDb, nyquist, f - 1650.0f, f - 950.0f);
+                const float drop = below - above;
+                const float prevSlope = std::max(0.0f, prevBand - below);
+                if (below >= -92.0f &&
+                    drop >= 10.5f && drop >= (prevSlope * 2.2f + 4.0f) &&
+                    (detectedCutoff - f) >= 1000.0f) {
+                    if (drop > bestDrop) {
+                        bestDrop = drop;
+                        bestFreq = f;
+                        bestBelow = below;
+                        bestAbove = above;
+                    }
+                }
+            }
+            if (bestFreq > 0.0f) {
+                detectedCutoff = bestFreq;
+                shelfDropped = true;
+                shelfDropDb = bestDrop;
+                meanPreDb = bestBelow;
+                meanPostDb = bestAbove;
+            }
+        }
+
+        // Sharp HF Shelf-Drop Detector (Part B: fallback on meanSpectrumDb for summaryOnly scans
+        // where the spectrogram matrix is omitted).
+        if (!spikeSuppressed && !shelfDropped && nyquist >= 20000.0f && detectedCutoff >= 17500.0f) {
+            float bestFreq = 0.0f;
+            float bestDrop = 0.0f;
+            float bestBelow = -120.0f;
+            float bestAbove = -120.0f;
+            const float scanMax = std::min(20500.0f, nyquist - 2000.0f);
+            for (float f = 13000.0f; f <= scanMax; f += stepHz) {
+                const float below = bandMeanDb(meanSpec, nyquist, f - 1250.0f, f - 250.0f);
+                const float above = bandMeanDb(meanSpec, nyquist, f + 250.0f, f + 2000.0f);
+                const float prevBand = bandMeanDb(meanSpec, nyquist, f - 2750.0f, f - 1500.0f);
                 const float drop = below - above;
                 const float prevSlope = std::max(0.0f, prevBand - below);
                 if (below >= -92.0f && above <= -74.0f &&
-                    drop >= 11.0f && drop >= (prevSlope * 2.5f + 4.0f) &&
+                    drop >= 11.0f && drop >= (prevSlope * 2.0f + 4.0f) &&
                     (detectedCutoff - f) >= 1000.0f) {
                     if (drop > bestDrop) {
                         bestDrop = drop;

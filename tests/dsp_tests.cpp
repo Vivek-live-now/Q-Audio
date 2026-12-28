@@ -573,6 +573,42 @@ int main() {
         assert(res.detectedCutoffHz >= 20500.0f);
     }
 
+    // 26) Log-dB sparse burst shelf (exact Khuda Tune physics): 30% bursts at -60 dB + 70% silence at -120 dB
+    // keeps linear meanSpectrumDb around -70.5 dB, but log-dB column mean drops -34 dB at 16.0 kHz!
+    {
+        qaudio::SpectrogramData khuda;
+        khuda.maxFreqHz = 22050.0f;
+        khuda.timeColumns = 40;
+        khuda.freqBins = 512;
+        khuda.peakSpectrumDb.assign(khuda.freqBins, -120.0f);
+        khuda.meanSpectrumDb.assign(khuda.freqBins, -120.0f);
+        khuda.magnitudesDb.assign(static_cast<size_t>(khuda.timeColumns) * khuda.freqBins, -120.0f);
+        for (int b = 0; b < khuda.freqBins; ++b) {
+            float f = (static_cast<float>(b) / (khuda.freqBins - 1)) * 22050.0f;
+            if (f <= 16000.0f) {
+                khuda.peakSpectrumDb[b] = -40.0f;
+                khuda.meanSpectrumDb[b] = -68.0f;
+                for (int c = 0; c < khuda.timeColumns; ++c) {
+                    khuda.magnitudesDb[static_cast<size_t>(c) * khuda.freqBins + b] = -68.0f;
+                }
+            } else if (f <= 21600.0f) {
+                khuda.peakSpectrumDb[b] = -58.0f;
+                khuda.meanSpectrumDb[b] = -71.0f; // linear magnitude mean fooled!
+                for (int c = 0; c < khuda.timeColumns; ++c) {
+                    // Only 30% of frames contain bursts -> log-dB mean is -102 dB
+                    khuda.magnitudesDb[static_cast<size_t>(c) * khuda.freqBins + b] =
+                        (c % 3 == 0) ? -60.0f : -120.0f;
+                }
+            }
+        }
+        qaudio::CutoffDetector cd;
+        auto res = cd.analyze(khuda, 44100, false);
+        std::cout << "[Test 26] Log-dB sparse burst shelf cutoff=" << res.detectedCutoffHz
+                  << " Hz explanation=\"" << res.explanation << "\"\n";
+        assert(res.verdict == qaudio::ForensicVerdict::LOSSY_TRANSCODE);
+        assert(res.detectedCutoffHz >= 15500.0f && res.detectedCutoffHz <= 16500.0f);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

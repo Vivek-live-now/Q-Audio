@@ -97,7 +97,7 @@ object ForensicGlossaryCatalog {
             key = "cutoff",
             title = "Spectral Cutoff & Aliasing",
             category = "Spectral Forensics",
-            meaning = "The highest frequency where real musical energy drops off into the background noise floor. Lossy codecs (MP3/AAC) slice off highs around 16–20 kHz, while upsampled 44.1 kHz masters hit a wall around 21–22 kHz.",
+            meaning = "The highest frequency where real musical energy drops off into the background noise floor. Lossy codecs (MP3/AAC) slice off highs around 16–20 kHz, while upsampled 44.1 kHz masters hit a wall around 21–22 kHz. Q-Audio also applies dual-curve spike suppression and log-dB HF shelf detection to catch faint bursts above a 16 kHz shelf.",
             targets = "True Hi-Res: >24.5 kHz continuous • Clean CD: ~21–22 kHz • Lossy MP3/AAC: <20.5 kHz",
             liveInsight = { res, _ ->
                 res?.let {
@@ -385,7 +385,7 @@ object ForensicGlossaryCatalog {
             key = "band_energy",
             title = "Relative Frequency Band Balance",
             category = "Frequency Forensics",
-            meaning = "Splits the track using energy-conserving crossover filters into Subsonic (<30 Hz), Bass (30–250 Hz), Mid (250–4000 Hz), and Treble (>4000 Hz). Values show each band's share of total energy in dB (all 4 sum to 0 dB).",
+            meaning = "Splits the track with 4th-order Butterworth (BW4, 24 dB/oct) power-complementary crossover filters into Subsonic (<30 Hz), Bass (30–250 Hz), Mid (250–4000 Hz), and Treble (>4000 Hz). Values show each band's share of total energy in dB (all 4 sum to 0 dB). During playback, live bars run at 10 Hz (100 ms) from the exact same BW4 filters over white tick marks showing the whole-track average.",
             targets = "Subsonic < −20 dB typically • Balanced mixes anchor power in Bass & Mid",
             liveInsight = { res, _ ->
                 res?.let {
@@ -560,6 +560,34 @@ object ForensicGlossaryCatalog {
                     )
                 }
             }
+        ),
+        GlossaryEntry(
+            key = "hf_shelf_drop",
+            title = "HF Shelf Drop (Log-dB Cliff)",
+            category = "Spectral Forensics",
+            meaning = "Detects sudden horizontal cliffs (e.g., 16.0 kHz MP3 sfb21 low-pass shelves) even when sparse upper quantizer bursts keep peak and linear-mean curves elevated. Measured across spectrogram columns in log-dB so it matches what your eyes see.",
+            targets = "Smooth roll-off: genuine CD/Hi-Res • Sudden >=10.5 dB shelf cliff: lossy low-pass/re-encode"
+        ),
+        GlossaryEntry(
+            key = "null_studio_modes",
+            title = "Null Studio Monitor Modes",
+            category = "Null Test Forensics",
+            meaning = "Instant sample-accurate switching over time-aligned A and B streams: A − B isolates the difference (limiter-protected +0/+20/+40 dB boost); Solo A and Solo B play each aligned track safely at unity 0 dB; A + B sums both channels (−6 dB headroom) to check phase cancellation. Selecting Solo A or Solo B also swaps the Spectrogram & RTA to that track.",
+            targets = "Toggle Gain-Match & Polarity Ø live • Use Peak ±2s loop to inspect the loudest residual spike"
+        ),
+        GlossaryEntry(
+            key = "blind_abx",
+            title = "Blind ABX Listening Test",
+            category = "Null Test Forensics",
+            meaning = "Randomly assigns mystery stream X to either aligned Track A or Track B at unity 0 dB so you can test whether an audible difference actually exists without bias. While ABX is active, the Spectrogram & RTA stay on Diff so X is never spoiled.",
+            targets = "Statistically meaningful difference usually needs ~8+/10 or >=12/16 correct trials"
+        ),
+        GlossaryEntry(
+            key = "null_loop_wav",
+            title = "Loop Region & Residual WAV Export",
+            category = "Null Test Forensics",
+            meaning = "Mark In / Out around any passage (or tap Peak ±2s to jump straight to the loudest residual spike) and loop seamlessly while flipping modes. Tapping the download icon exports a 16-bit PCM .wav of the active mode (and active loop region) into Downloads/Q-Audio.",
+            targets = "Great for sharing proof clips of lossy artifacts, clipping differences, or SRC shifts"
         )
     )
 

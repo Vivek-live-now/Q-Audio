@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.CompareArrows
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
+import androidx.compose.material.icons.filled.HelpOutline
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Share
@@ -272,6 +273,16 @@ fun NullTestDialog(
                 is NullTestUiState.Success -> {
                     val r = state.result
                     val spectralResult = remember(r) { r.asSpectralAnalysisResult() }
+                    val activeSpectralResult = when (diffListenMode) {
+                        NullListenMode.SOLO_A -> state.resultA ?: spectralResult
+                        NullListenMode.SOLO_B -> state.resultB ?: spectralResult
+                        NullListenMode.DIFF, NullListenMode.SUM, NullListenMode.BLIND_X -> spectralResult
+                    }
+                    val activeGraphPrefix = when (diffListenMode) {
+                        NullListenMode.SOLO_A -> "A"
+                        NullListenMode.SOLO_B -> "B"
+                        NullListenMode.DIFF, NullListenMode.SUM, NullListenMode.BLIND_X -> "Diff"
+                    }
                     val bothCleanLossless = state.resultA?.let { a ->
                         state.resultB?.let { b ->
                             a.isLosslessCodec && b.isLosslessCodec &&
@@ -299,7 +310,7 @@ fun NullTestDialog(
                         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                             when (graphTab) {
                                 0 -> SpectrogramCanvas(
-                                    result = spectralResult,
+                                    result = activeSpectralResult,
                                     dbFloor = dbFloor,
                                     palette = palette,
                                     playbackProgress = diffProgress,
@@ -307,7 +318,7 @@ fun NullTestDialog(
                                     isFullScreen = true
                                 )
                                 1 -> SpectrumRtaView(
-                                    result = spectralResult,
+                                    result = activeSpectralResult,
                                     dbFloor = dbFloor,
                                     isFullScreen = true
                                 )
@@ -508,12 +519,21 @@ fun NullTestDialog(
                                                 )
                                             }
                                         }
-                                        IconButton(onClick = onExportWav) {
-                                            Icon(
-                                                imageVector = Icons.Default.Download,
-                                                contentDescription = "Export WAV",
-                                                tint = QAudioColors.LabCyan
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(onClick = { activeGlossaryKey = "null_studio_modes" }) {
+                                                Icon(
+                                                    imageVector = Icons.Default.HelpOutline,
+                                                    contentDescription = "Null Studio Guide",
+                                                    tint = QAudioColors.TextSecondary
+                                                )
+                                            }
+                                            IconButton(onClick = onExportWav) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Download,
+                                                    contentDescription = "Export WAV",
+                                                    tint = QAudioColors.LabCyan
+                                                )
+                                            }
                                         }
                                     }
 
@@ -696,7 +716,7 @@ fun NullTestDialog(
                                 )
                             }
 
-                            val tabs = listOf("Diff Spectro", "Diff RTA", "Timeline")
+                            val tabs = listOf("$activeGraphPrefix Spectro", "$activeGraphPrefix RTA", "Timeline")
                             SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                                 tabs.forEachIndexed { idx, label ->
                                     SegmentedButton(
@@ -712,7 +732,7 @@ fun NullTestDialog(
 
                             when (graphTab) {
                                 0 -> SpectrogramCanvas(
-                                    result = spectralResult,
+                                    result = activeSpectralResult,
                                     dbFloor = dbFloor,
                                     palette = palette,
                                     playbackProgress = diffProgress,
@@ -720,7 +740,7 @@ fun NullTestDialog(
                                     isFullScreen = false
                                 )
                                 1 -> SpectrumRtaView(
-                                    result = spectralResult,
+                                    result = activeSpectralResult,
                                     dbFloor = dbFloor,
                                     isFullScreen = false
                                 )
@@ -802,8 +822,8 @@ private fun QualityScorecardCard(
             ScoreRow("Verdict", a.verdict.label, b.verdict.label)
             ScoreRow(
                 "Format",
-                String.format(Locale.US, "%s %.1fk", a.codecName.uppercase(Locale.US), a.sampleRate / 1000f),
-                String.format(Locale.US, "%s %.1fk", b.codecName.uppercase(Locale.US), b.sampleRate / 1000f)
+                String.format(Locale.US, "%s %.1fk", shortScoreCodec(a.codecName), a.sampleRate / 1000f),
+                String.format(Locale.US, "%s %.1fk", shortScoreCodec(b.codecName), b.sampleRate / 1000f)
             )
             ScoreRow(
                 "File Size",
@@ -957,7 +977,7 @@ private fun ScoreRow(
             textAlign = TextAlign.End,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1.1f)
+            modifier = Modifier.weight(1.1f).padding(end = 6.dp)
         )
         Text(
             text = valB,
@@ -1170,6 +1190,24 @@ private fun NullMetricCell(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
+    }
+}
+
+private fun shortScoreCodec(rawCodec: String): String {
+    val c = rawCodec.trim().lowercase(Locale.US)
+    return when {
+        c.startsWith("mp3") -> "MP3"
+        c == "flac" -> "FLAC"
+        c == "alac" -> "ALAC"
+        c == "aac" -> "AAC"
+        c == "opus" -> "Opus"
+        c == "vorbis" -> "OGG"
+        c == "ape" -> "APE"
+        c == "wavpack" -> "WV"
+        c.startsWith("dsd_") -> "DSD"
+        c.startsWith("pcm_") -> "PCM"
+        c.isBlank() -> "AUDIO"
+        else -> rawCodec.uppercase(Locale.US)
     }
 }
 
