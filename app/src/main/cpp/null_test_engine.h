@@ -84,7 +84,10 @@ private:
     };
     std::vector<TimelineBucket> timeline_;
     std::vector<float> diffScratch_;
-    std::FILE* diffFile_ = nullptr;
+    std::vector<float> alignedAScratch_;
+    std::vector<float> alignedBScratch_;
+    std::FILE* diffFileA_ = nullptr;
+    std::FILE* diffFileB_ = nullptr;
 };
 
 } // namespace qaudio

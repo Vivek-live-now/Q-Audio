@@ -6,6 +6,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompareArrows
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.Pause
@@ -39,11 +41,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -68,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.qaudio.audio.NullListenMode
 import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeNullTestResult
@@ -87,10 +92,30 @@ fun NullTestDialog(
     diffIsPlaying: Boolean = false,
     diffProgress: Float = 0f,
     diffBoostDb: Float = 20f,
+    diffListenMode: NullListenMode = NullListenMode.DIFF,
+    diffGainMatch: Boolean = false,
+    diffPolarityInverted: Boolean = false,
+    diffLoopEnabled: Boolean = false,
+    diffLoopStart: Float = 0f,
+    diffLoopEnd: Float = 1f,
+    abxActive: Boolean = false,
+    abxCorrect: Int = 0,
+    abxAttempts: Int = 0,
+    abxFeedback: String? = null,
     onToggleDiffPlay: () -> Unit = {},
     onStopDiff: () -> Unit = {},
     onSeekDiffFraction: (Float) -> Unit = {},
     onSetDiffBoostDb: (Float) -> Unit = {},
+    onSetListenMode: (NullListenMode) -> Unit = {},
+    onSetGainMatch: (Boolean) -> Unit = {},
+    onSetPolarityInverted: (Boolean) -> Unit = {},
+    onSetLoopStart: () -> Unit = {},
+    onSetLoopEnd: () -> Unit = {},
+    onLoopPeakSpike: () -> Unit = {},
+    onClearLoop: () -> Unit = {},
+    onToggleAbx: () -> Unit = {},
+    onGuessAbx: (Boolean) -> Unit = {},
+    onExportWav: () -> Unit = {},
     onSwitchChannelMode: (Int) -> Unit = {},
     onPickAnotherFile: () -> Unit,
     onDismiss: () -> Unit
@@ -424,7 +449,7 @@ fun NullTestDialog(
                                 }
                             }
 
-                            // Audition Residual (A - B) Player
+                            // Null Test Studio: Solo A / Solo B / A - B / A + B / ABX / Loop / WAV Export
                             Card(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(18.dp),
@@ -432,7 +457,7 @@ fun NullTestDialog(
                             ) {
                                 Column(
                                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
@@ -446,7 +471,7 @@ fun NullTestDialog(
                                             IconButton(onClick = onToggleDiffPlay) {
                                                 Icon(
                                                     imageVector = if (diffIsPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                                                    contentDescription = "Audition Difference Audio",
+                                                    contentDescription = "Play / Pause Null Studio",
                                                     tint = QAudioColors.LabCyan
                                                 )
                                             }
@@ -454,57 +479,209 @@ fun NullTestDialog(
                                                 IconButton(onClick = onStopDiff) {
                                                     Icon(
                                                         imageVector = Icons.Default.Stop,
-                                                        contentDescription = "Stop Difference Audio",
+                                                        contentDescription = "Stop Playback",
                                                         tint = QAudioColors.TextSecondary
                                                     )
                                                 }
                                             }
                                             Column {
                                                 Text(
-                                                    text = "Audition Residual (A − B)",
+                                                    text = "Null Studio · ${diffListenMode.label}",
                                                     style = MaterialTheme.typography.labelLarge,
                                                     color = QAudioColors.TextPrimary,
                                                     maxLines = 1,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
+                                                val safeHint = when (diffListenMode) {
+                                                    NullListenMode.DIFF -> "Boost +${diffBoostDb.toInt()} dB (limiter-protected)"
+                                                    NullListenMode.SOLO_A -> "Track A aligned · unity 0 dB"
+                                                    NullListenMode.SOLO_B -> "Track B aligned · unity 0 dB" +
+                                                        (if (diffGainMatch) " · GM" else "") +
+                                                        (if (diffPolarityInverted) " · Ø" else "")
+                                                    NullListenMode.SUM -> "Phase sum (A + B) · −6 dB safe"
+                                                    NullListenMode.BLIND_X -> "Blind ABX mystery X · unity 0 dB"
+                                                }
                                                 Text(
-                                                    text = "Boost +${diffBoostDb.toInt()} dB (limiter-protected)",
+                                                    text = safeHint,
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = QAudioColors.TextSecondary
                                                 )
                                             }
                                         }
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = "Gain:",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = QAudioColors.TextSecondary
-                                        )
-                                        listOf(0f, 20f, 40f).forEach { db ->
-                                            FilterChip(
-                                                selected = kotlin.math.abs(diffBoostDb - db) < 0.5f,
-                                                onClick = { onSetDiffBoostDb(db) },
-                                                label = {
-                                                    Text(
-                                                        text = "+${db.toInt()} dB",
-                                                        fontSize = 11.sp,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
+                                        IconButton(onClick = onExportWav) {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = "Export WAV",
+                                                tint = QAudioColors.LabCyan
                                             )
                                         }
                                     }
-                                    Slider(
-                                        value = diffProgress,
-                                        onValueChange = onSeekDiffFraction,
-                                        valueRange = 0f..1f
-                                    )
+
+                                    // Monitor Mode Switcher (A-B | Solo A | Solo B | A+B | X)
+                                    val listenModes = if (abxActive) {
+                                        listOf(NullListenMode.SOLO_A, NullListenMode.SOLO_B, NullListenMode.BLIND_X)
+                                    } else {
+                                        listOf(NullListenMode.DIFF, NullListenMode.SOLO_A, NullListenMode.SOLO_B, NullListenMode.SUM)
+                                    }
+                                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                                        listenModes.forEachIndexed { idx, mode ->
+                                            SegmentedButton(
+                                                selected = diffListenMode == mode,
+                                                onClick = { onSetListenMode(mode) },
+                                                shape = SegmentedButtonDefaults.itemShape(idx, listenModes.size),
+                                                icon = {}
+                                            ) {
+                                                Text(mode.label, fontSize = 11.sp, maxLines = 1)
+                                            }
+                                        }
+                                    }
+
+                                    // Gain / Live Alignment Toggles / Loop Controls
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (diffListenMode == NullListenMode.DIFF) {
+                                            listOf(0f, 20f, 40f).forEach { db ->
+                                                FilterChip(
+                                                    selected = kotlin.math.abs(diffBoostDb - db) < 0.5f,
+                                                    onClick = { onSetDiffBoostDb(db) },
+                                                    label = { Text("+${db.toInt()} dB", fontSize = 11.sp, maxLines = 1) }
+                                                )
+                                            }
+                                        }
+                                        FilterChip(
+                                            selected = diffGainMatch,
+                                            onClick = { onSetGainMatch(!diffGainMatch) },
+                                            label = { Text("Gain-Match", fontSize = 11.sp, maxLines = 1) }
+                                        )
+                                        FilterChip(
+                                            selected = diffPolarityInverted,
+                                            onClick = { onSetPolarityInverted(!diffPolarityInverted) },
+                                            label = { Text("Polarity Ø", fontSize = 11.sp, maxLines = 1) }
+                                        )
+                                        FilterChip(
+                                            selected = abxActive,
+                                            onClick = onToggleAbx,
+                                            label = { Text("ABX", fontSize = 11.sp, maxLines = 1) }
+                                        )
+                                    }
+
+                                    // Seek slider with optional loop region highlight
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        if (diffLoopEnabled && diffLoopEnd > diffLoopStart) {
+                                            Canvas(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(4.dp)
+                                                    .clip(RoundedCornerShape(2.dp))
+                                                    .background(Color.White.copy(alpha = 0.08f))
+                                            ) {
+                                                drawRect(
+                                                    color = QAudioColors.LabTeal.copy(alpha = 0.85f),
+                                                    topLeft = Offset(size.width * diffLoopStart, 0f),
+                                                    size = androidx.compose.ui.geometry.Size(
+                                                        size.width * (diffLoopEnd - diffLoopStart),
+                                                        size.height
+                                                    )
+                                                )
+                                            }
+                                        }
+                                        Slider(
+                                            value = diffProgress,
+                                            onValueChange = onSeekDiffFraction,
+                                            valueRange = 0f..1f
+                                        )
+                                    }
+
+                                    // Loop Controls Row
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text("Loop:", style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = onSetLoopStart,
+                                            label = { Text("In", fontSize = 10.5.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = onSetLoopEnd,
+                                            label = { Text("Out", fontSize = 10.5.sp) }
+                                        )
+                                        FilterChip(
+                                            selected = false,
+                                            onClick = onLoopPeakSpike,
+                                            label = { Text("Peak ±2s", fontSize = 10.5.sp) }
+                                        )
+                                        if (diffLoopEnabled) {
+                                            TextButton(onClick = onClearLoop) {
+                                                Text("Clear", fontSize = 11.sp, color = QAudioColors.StatusWarning)
+                                            }
+                                        }
+                                    }
+
+                                    // Blind ABX Quiz Panel
+                                    if (abxActive) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(Color.White.copy(alpha = 0.05f))
+                                                .padding(10.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = "Blind ABX Test",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = QAudioColors.LabCyan
+                                                )
+                                                Text(
+                                                    text = "Score: $abxCorrect / $abxAttempts",
+                                                    style = MonoReadoutStyle,
+                                                    fontSize = 11.sp,
+                                                    color = QAudioColors.TextPrimary
+                                                )
+                                            }
+                                            if (!abxFeedback.isNullOrBlank()) {
+                                                Text(
+                                                    text = abxFeedback,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = QAudioColors.TextSecondary
+                                                )
+                                            }
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            ) {
+                                                OutlinedButton(
+                                                    onClick = { onGuessAbx(true) },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text("X is A", fontSize = 12.sp, color = QAudioColors.TextPrimary)
+                                                }
+                                                OutlinedButton(
+                                                    onClick = { onGuessAbx(false) },
+                                                    modifier = Modifier.weight(1f)
+                                                ) {
+                                                    Text("X is B", fontSize = 12.sp, color = QAudioColors.TextPrimary)
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
 

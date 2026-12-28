@@ -676,7 +676,7 @@ LoudnessStats LoudnessAnalyzer::finish() const {
         out.maxMomentaryLufs = maxMom;
         out.maxMomentarySec = static_cast<double>(maxMomIdx) * (static_cast<double>(step100msSamples_) / fs);
 
-        const size_t kTargetPts = 240;
+        const size_t kTargetPts = 3600;
         const size_t rawCount = allMomLufs.size();
         const size_t outCount = std::min(kTargetPts, rawCount);
         out.momentaryLufsTimeline.reserve(outCount);

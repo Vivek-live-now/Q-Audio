@@ -150,6 +150,16 @@ fun InspectScreen(viewModel: InspectViewModel) {
     val diffIsPlaying by viewModel.diffIsPlaying.collectAsState()
     val diffProgress by viewModel.diffProgress.collectAsState()
     val diffBoostDb by viewModel.diffBoostDb.collectAsState()
+    val diffListenMode by viewModel.diffListenMode.collectAsState()
+    val diffGainMatch by viewModel.diffGainMatch.collectAsState()
+    val diffPolarityInverted by viewModel.diffPolarityInverted.collectAsState()
+    val diffLoopEnabled by viewModel.diffLoopEnabled.collectAsState()
+    val diffLoopStart by viewModel.diffLoopStart.collectAsState()
+    val diffLoopEnd by viewModel.diffLoopEnd.collectAsState()
+    val abxActive by viewModel.abxActive.collectAsState()
+    val abxCorrect by viewModel.abxCorrect.collectAsState()
+    val abxAttempts by viewModel.abxAttempts.collectAsState()
+    val abxFeedback by viewModel.abxFeedback.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
 
     LaunchedEffect(Unit) {
@@ -1076,10 +1086,30 @@ fun InspectScreen(viewModel: InspectViewModel) {
         diffIsPlaying = diffIsPlaying,
         diffProgress = diffProgress,
         diffBoostDb = diffBoostDb,
+        diffListenMode = diffListenMode,
+        diffGainMatch = diffGainMatch,
+        diffPolarityInverted = diffPolarityInverted,
+        diffLoopEnabled = diffLoopEnabled,
+        diffLoopStart = diffLoopStart,
+        diffLoopEnd = diffLoopEnd,
+        abxActive = abxActive,
+        abxCorrect = abxCorrect,
+        abxAttempts = abxAttempts,
+        abxFeedback = abxFeedback,
         onToggleDiffPlay = { viewModel.toggleDiffPlayPause() },
         onStopDiff = { viewModel.stopDiffPlayback() },
         onSeekDiffFraction = { viewModel.seekDiffFraction(it) },
         onSetDiffBoostDb = { viewModel.setDiffBoostDb(it) },
+        onSetListenMode = { viewModel.setDiffListenMode(it) },
+        onSetGainMatch = { viewModel.setDiffGainMatch(it) },
+        onSetPolarityInverted = { viewModel.setDiffPolarityInverted(it) },
+        onSetLoopStart = { viewModel.setDiffLoopStart() },
+        onSetLoopEnd = { viewModel.setDiffLoopEnd() },
+        onLoopPeakSpike = { viewModel.loopDiffPeakSpike() },
+        onClearLoop = { viewModel.clearDiffLoop() },
+        onToggleAbx = { viewModel.toggleAbxMode() },
+        onGuessAbx = { viewModel.guessAbx(it) },
+        onExportWav = { viewModel.exportNullWav(context) },
         onSwitchChannelMode = { mode -> viewModel.switchNullChannelMode(context, mode) },
         onPickAnotherFile = { nullTestPicker.launch(arrayOf("audio/*", "*/*")) },
         onDismiss = { viewModel.clearNullTest() }

@@ -354,7 +354,7 @@ DecodedAnalysisInput FfmpegDecoder::decodeAndAnalyzeFromFd(
     std::vector<float> frameLeft;
     std::vector<float> frameRight;
     uint64_t totalSamples = 0;
-    constexpr int kBitSlices = 120;
+    constexpr int kBitSlices = 600;
     const uint64_t expectedTotalSamples = std::max<uint64_t>(
         1,
         (out.metadata.durationSeconds > 0.0 && codecCtx->sample_rate > 0)

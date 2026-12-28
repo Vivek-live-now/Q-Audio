@@ -526,6 +526,53 @@ int main() {
         assert(res.detectedCutoffHz >= 21000.0f);
     }
 
+    // 24) Sharp HF shelf drop (e.g. Khuda Tune 16 kHz MP3 shelf with sparse upper bursts up to 21.6 kHz)
+    {
+        qaudio::SpectrogramData shelf;
+        shelf.maxFreqHz = 22050.0f;
+        const size_t bins = 4097;
+        shelf.peakSpectrumDb.resize(bins, -120.0f);
+        shelf.meanSpectrumDb.resize(bins, -120.0f);
+        for (size_t i = 0; i < bins; ++i) {
+            float f = (static_cast<float>(i) / (bins - 1)) * 22050.0f;
+            if (f <= 16000.0f) {
+                float slope = -0.0007f * f;
+                shelf.peakSpectrumDb[i] = -18.0f + slope * 1.4f;
+                shelf.meanSpectrumDb[i] = -58.0f + slope;
+            } else if (f <= 21600.0f) {
+                // Sparse quantizer bursts above shelf keep peak high & mean above -110 dBFS
+                shelf.peakSpectrumDb[i] = -56.0f;
+                shelf.meanSpectrumDb[i] = -88.0f - (f - 16000.0f) * 0.002f;
+            }
+        }
+        qaudio::CutoffDetector cd;
+        auto res = cd.analyze(shelf, 44100, false);
+        std::cout << "[Test 24] HF shelf-drop cutoff=" << res.detectedCutoffHz
+                  << " Hz explanation=\"" << res.explanation << "\"\n";
+        assert(res.verdict == qaudio::ForensicVerdict::LOSSY_TRANSCODE);
+        assert(res.detectedCutoffHz >= 15700.0f && res.detectedCutoffHz <= 16400.0f);
+    }
+
+    // 25) Smooth genuine sloped CD master (no shelf cliff) must stay CD_QUALITY near 21.6+ kHz
+    {
+        qaudio::SpectrogramData smoothCd;
+        smoothCd.maxFreqHz = 22050.0f;
+        const size_t bins = 4097;
+        smoothCd.peakSpectrumDb.resize(bins, -120.0f);
+        smoothCd.meanSpectrumDb.resize(bins, -120.0f);
+        for (size_t i = 0; i < bins; ++i) {
+            float f = (static_cast<float>(i) / (bins - 1)) * 22050.0f;
+            smoothCd.peakSpectrumDb[i] = std::max(-110.0f, -15.0f - f * 0.0028f);
+            smoothCd.meanSpectrumDb[i] = std::max(-115.0f, -45.0f - f * 0.0026f);
+        }
+        qaudio::CutoffDetector cd;
+        auto res = cd.analyze(smoothCd, 44100, true);
+        std::cout << "[Test 25] Smooth CD slope cutoff=" << res.detectedCutoffHz
+                  << " Hz verdict=" << static_cast<int>(res.verdict) << "\n";
+        assert(res.verdict == qaudio::ForensicVerdict::CD_QUALITY);
+        assert(res.detectedCutoffHz >= 20500.0f);
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

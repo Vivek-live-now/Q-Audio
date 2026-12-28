@@ -14,6 +14,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qaudio.audio.DiffAudioPlayer
+import com.qaudio.audio.NullListenMode
 import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeAudioEngine
@@ -180,6 +181,16 @@ class InspectViewModel : ViewModel() {
     val diffIsPlaying: StateFlow<Boolean> = diffPlayer.isPlaying
     val diffProgress: StateFlow<Float> = diffPlayer.progress
     val diffBoostDb: StateFlow<Float> = diffPlayer.boostDb
+    val diffListenMode: StateFlow<NullListenMode> = diffPlayer.listenMode
+    val diffGainMatch: StateFlow<Boolean> = diffPlayer.gainMatchEnabled
+    val diffPolarityInverted: StateFlow<Boolean> = diffPlayer.polarityInverted
+    val diffLoopEnabled: StateFlow<Boolean> = diffPlayer.loopEnabled
+    val diffLoopStart: StateFlow<Float> = diffPlayer.loopStart
+    val diffLoopEnd: StateFlow<Float> = diffPlayer.loopEnd
+    val abxActive: StateFlow<Boolean> = diffPlayer.abxActive
+    val abxCorrect: StateFlow<Int> = diffPlayer.abxCorrect
+    val abxAttempts: StateFlow<Int> = diffPlayer.abxAttempts
+    val abxFeedback: StateFlow<String?> = diffPlayer.abxLastFeedback
 
     private var queueUris: List<Uri> = emptyList()
     private var queueIndex: Int = 0
@@ -512,6 +523,53 @@ class InspectViewModel : ViewModel() {
         diffPlayer.setBoostDb(db)
     }
 
+    fun setDiffListenMode(mode: NullListenMode) {
+        diffPlayer.setListenMode(mode)
+    }
+
+    fun setDiffGainMatch(enabled: Boolean) {
+        diffPlayer.setGainMatchEnabled(enabled)
+    }
+
+    fun setDiffPolarityInverted(inverted: Boolean) {
+        diffPlayer.setPolarityInverted(inverted)
+    }
+
+    fun setDiffLoopStart() {
+        diffPlayer.setLoopStartAtCurrent()
+    }
+
+    fun setDiffLoopEnd() {
+        diffPlayer.setLoopEndAtCurrent()
+    }
+
+    fun loopDiffPeakSpike() {
+        val success = _nullTestState.value as? NullTestUiState.Success ?: return
+        diffPlayer.loopAroundTimeSeconds(success.result.maxDiffTimeSeconds, halfWindowSec = 2.0)
+    }
+
+    fun clearDiffLoop() {
+        diffPlayer.clearLoop()
+    }
+
+    fun toggleAbxMode() {
+        if (diffPlayer.abxActive.value) diffPlayer.stopAbx() else diffPlayer.startAbx()
+    }
+
+    fun guessAbx(isA: Boolean) {
+        diffPlayer.guessAbx(isA)
+    }
+
+    fun exportNullWav(context: Context) {
+        val success = _nullTestState.value as? NullTestUiState.Success ?: return
+        val appCtx = context.applicationContext
+        val label = "${success.fileNameA.substringBeforeLast('.')}_vs_${success.fileNameB.substringBeforeLast('.')}"
+        viewModelScope.launch {
+            val res = diffPlayer.exportResidualWav(appCtx, label)
+            _statusMessage.value = res.getOrElse { "WAV export failed: ${it.message ?: "unknown error"}" }
+        }
+    }
+
     fun switchNullChannelMode(context: Context, mode: Int) {
         val uriA = lastNullUriA ?: lastUri ?: return
         val uriB = lastNullUriB ?: return
@@ -626,12 +684,20 @@ class InspectViewModel : ViewModel() {
                     }
                 }
                 if (res.error.isNotBlank()) {
+                    java.io.File("${diffFile.absolutePath}.a").delete()
+                    java.io.File("${diffFile.absolutePath}.b").delete()
                     diffFile.delete()
                     _nullTestState.value = NullTestUiState.Error(res.error)
                 } else {
                     cachedNullResultA = resA?.takeIf { it.error.isBlank() }
                     cachedNullResultB = resB?.takeIf { it.error.isBlank() }
-                    diffPlayer.load(diffFile, res.targetSampleRate)
+                    diffPlayer.loadPair(
+                        basePath = diffFile,
+                        sampleRateHz = res.targetSampleRate,
+                        defaultGainMatched = res.isGainMatched,
+                        gainDiffDb = res.gainDiffDb,
+                        defaultPolarityInverted = res.isPolarityInverted
+                    )
                     _nullTestState.value = NullTestUiState.Success(
                         fileNameA = nameA,
                         fileNameB = nameB,

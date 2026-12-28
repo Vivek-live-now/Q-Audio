@@ -284,9 +284,13 @@ AlignmentResult NullTestEngine::findBestAlignment(
 }
 
 NullTestSession::~NullTestSession() {
-    if (diffFile_) {
-        std::fclose(diffFile_);
-        diffFile_ = nullptr;
+    if (diffFileA_) {
+        std::fclose(diffFileA_);
+        diffFileA_ = nullptr;
+    }
+    if (diffFileB_) {
+        std::fclose(diffFileB_);
+        diffFileB_ = nullptr;
     }
 }
 
@@ -298,12 +302,19 @@ void NullTestSession::begin(
     const AlignmentResult& alignment,
     const std::string& diffFloatPath
 ) {
-    if (diffFile_) {
-        std::fclose(diffFile_);
-        diffFile_ = nullptr;
+    if (diffFileA_) {
+        std::fclose(diffFileA_);
+        diffFileA_ = nullptr;
+    }
+    if (diffFileB_) {
+        std::fclose(diffFileB_);
+        diffFileB_ = nullptr;
     }
     if (!diffFloatPath.empty()) {
-        diffFile_ = std::fopen(diffFloatPath.c_str(), "wb");
+        std::string pathA = diffFloatPath + ".a";
+        std::string pathB = diffFloatPath + ".b";
+        diffFileA_ = std::fopen(pathA.c_str(), "wb");
+        diffFileB_ = std::fopen(pathB.c_str(), "wb");
     }
     sampleRate_ = std::max(8000, sampleRate);
     alignment_ = alignment;
@@ -331,6 +342,11 @@ void NullTestSession::begin(
 void NullTestSession::pushAlignedSamples(const float* a, const float* b, size_t count) {
     if (!a || !b || count == 0) return;
     diffScratch_.resize(count);
+    const bool writePair = (diffFileA_ != nullptr && diffFileB_ != nullptr);
+    if (writePair) {
+        alignedAScratch_.resize(count);
+        alignedBScratch_.resize(count);
+    }
     const float polScale = (alignment_.isPolarityInverted ? -1.0f : 1.0f) *
         (alignment_.applyGainMatch ? alignment_.gainMatchRatio : 1.0f);
     const bool useFrac = std::abs(alignment_.fractionalShiftSamples) > 1e-4f;
@@ -361,6 +377,10 @@ void NullTestSession::pushAlignedSamples(const float* a, const float* b, size_t 
                 sa = a1;
                 sbInterp = evalCubic(bPrevHist_[0], bPrevHist_[1], bPrevHist_[2], bPrevHist_[3], 1.0f + frac);
             }
+        }
+        if (writePair) {
+            alignedAScratch_[i] = sa;
+            alignedBScratch_[i] = sbInterp;
         }
         float sb = sbInterp * polScale;
         float d = sa - sb;
@@ -397,16 +417,21 @@ void NullTestSession::pushAlignedSamples(const float* a, const float* b, size_t 
         }
     }
 
-    if (diffFile_) {
-        std::fwrite(diffScratch_.data(), sizeof(float), count, diffFile_);
+    if (writePair) {
+        std::fwrite(alignedAScratch_.data(), sizeof(float), count, diffFileA_);
+        std::fwrite(alignedBScratch_.data(), sizeof(float), count, diffFileB_);
     }
     fft_.pushStreamSamples(diffScratch_.data(), count);
 }
 
 NullTestReport NullTestSession::finish() {
-    if (diffFile_) {
-        std::fclose(diffFile_);
-        diffFile_ = nullptr;
+    if (diffFileA_) {
+        std::fclose(diffFileA_);
+        diffFileA_ = nullptr;
+    }
+    if (diffFileB_) {
+        std::fclose(diffFileB_);
+        diffFileB_ = nullptr;
     }
     NullTestReport out;
     out.targetSampleRate = sampleRate_;

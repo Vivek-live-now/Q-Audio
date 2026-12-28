@@ -93,6 +93,9 @@ CutoffAnalysis CutoffDetector::analyze(
     // peakSpectrumDb above threshold even after meanSpectrumDb drops off a brickwall cliff
     // (e.g. a 16 kHz MP3 with clipping spikes re-encoded into FLAC).
     bool spikeSuppressed = false;
+    bool shelfDropped = false;
+    float shelfDropDb = 0.0f;
+    float rawPeakCeilingHz = detectedCutoff;
     float meanPreDb = -120.0f;
     float meanPostDb = -120.0f;
     if (!spec.meanSpectrumDb.empty()) {
@@ -118,6 +121,41 @@ CutoffAnalysis CutoffDetector::analyze(
                 spikeSuppressed = true;
             }
         }
+
+        // Sharp HF Shelf-Drop Detector: catches 16 kHz low-pass / sfb21 MP3 shelves where sparse
+        // quantizer bursts above the shelf keep peakSpectrumDb high and meanSpectrumDb above -110 dBFS
+        // (fooling both peak threshold and strict brickwall spike suppression).
+        if (!spikeSuppressed && nyquist >= 20000.0f && detectedCutoff >= 17500.0f) {
+            float bestFreq = 0.0f;
+            float bestDrop = 0.0f;
+            float bestBelow = -120.0f;
+            float bestAbove = -120.0f;
+            const float scanMax = std::min(20500.0f, nyquist - 1250.0f);
+            for (float f = 13000.0f; f <= scanMax; f += stepHz) {
+                const float below = bandMeanDb(meanSpec, nyquist, f - 1000.0f, f - 250.0f);
+                const float above = bandMeanDb(meanSpec, nyquist, f + 250.0f, f + 1000.0f);
+                const float prevBand = bandMeanDb(meanSpec, nyquist, f - 2000.0f, f - 1250.0f);
+                const float drop = below - above;
+                const float prevSlope = std::max(0.0f, prevBand - below);
+                if (below >= -92.0f && above <= -74.0f &&
+                    drop >= 11.0f && drop >= (prevSlope * 2.5f + 4.0f) &&
+                    (detectedCutoff - f) >= 1000.0f) {
+                    if (drop > bestDrop) {
+                        bestDrop = drop;
+                        bestFreq = f;
+                        bestBelow = below;
+                        bestAbove = above;
+                    }
+                }
+            }
+            if (bestFreq > 0.0f) {
+                detectedCutoff = bestFreq;
+                shelfDropped = true;
+                shelfDropDb = bestDrop;
+                meanPreDb = bestBelow;
+                meanPostDb = bestAbove;
+            }
+        }
     }
 
     out.detectedCutoffHz = detectedCutoff;
@@ -138,6 +176,11 @@ CutoffAnalysis CutoffDetector::analyze(
         det << "Spike Suppression\t" << fmt1(meanPreDb) << " → " << fmt1(meanPostDb)
             << " dBFS\tMean spectrum collapsed ≥28 dB below -110 dBFS; upper peak spikes ignored.\n";
     }
+    if (shelfDropped) {
+        det << "HF Shelf Drop\t-" << fmt1(shelfDropDb) << " dB @ " << fmt1(detectedCutoff / 1000.0f)
+            << " kHz\tMean dropped " << fmt1(meanPreDb) << " → " << fmt1(meanPostDb)
+            << " dBFS (sparse bursts up to " << fmt1(rawPeakCeilingHz / 1000.0f) << " kHz).\n";
+    }
     det << (hasUltrasonicRange ? "Ultrasonic (>26 kHz)" : "Top-Octave (85–98% Nyq)")
         << "\t" << fmt1(out.ultrasonicEnergyDb) << " dBFS\tMean upper-spectrum energy level.\n"
         << "Codec Check\t" << (isLosslessCodec ? "Lossless" : "Lossy")
@@ -147,8 +190,13 @@ CutoffAnalysis CutoffDetector::analyze(
         out.verdict = ForensicVerdict::LOSSY_TRANSCODE;
         out.confidence = 0.98f;
         std::ostringstream ss;
-        ss << "Lossy codec detected; spectral ceiling at "
-           << fmt1(detectedCutoff / 1000.0f) << " kHz.";
+        if (shelfDropped) {
+            ss << "Lossy codec detected; sharp " << fmt1(detectedCutoff / 1000.0f)
+               << " kHz shelf drop (sparse bursts to " << fmt1(rawPeakCeilingHz / 1000.0f) << " kHz).";
+        } else {
+            ss << "Lossy codec detected; spectral ceiling at "
+               << fmt1(detectedCutoff / 1000.0f) << " kHz.";
+        }
         out.explanation = ss.str();
         det << "Heuristic Rule\t98% weight\tLossy codec detected directly in container stream header.\n";
         out.confidenceDetails = det.str();
