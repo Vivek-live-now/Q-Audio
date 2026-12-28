@@ -1,5 +1,6 @@
 package com.qaudio.ui.screens
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -20,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -49,6 +51,7 @@ import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.HelpOutline
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -61,7 +64,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Surface
+import com.qaudio.ui.BatchScanUiState
 import com.qaudio.ui.components.LivePlaybackStrip
+import com.qaudio.ui.export.buildFolderAuditMarkdown
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
@@ -137,10 +143,17 @@ fun InspectScreen(viewModel: InspectViewModel) {
     val playbackProgress by viewModel.playbackProgress.collectAsState()
     val nullTestState by viewModel.nullTestState.collectAsState()
     val batchScanState by viewModel.batchScanState.collectAsState()
+    val batchDialogVisible by viewModel.batchDialogVisible.collectAsState()
+    val batchShowReports by viewModel.batchShowReports.collectAsState()
+    val savedReports by viewModel.savedReports.collectAsState()
     val diffIsPlaying by viewModel.diffIsPlaying.collectAsState()
     val diffProgress by viewModel.diffProgress.collectAsState()
     val diffBoostDb by viewModel.diffBoostDb.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshSavedReports(context)
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(statusMessage) {
@@ -498,6 +511,25 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     }
                                 )
                                 DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (savedReports.isNotEmpty()) "Saved Audits (${savedReports.size})"
+                                            else "Saved Audits"
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.History,
+                                            contentDescription = null,
+                                            tint = animatedTheme.accent
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        viewModel.openReportsBrowser(context)
+                                    }
+                                )
+                                DropdownMenuItem(
                                     text = { Text("Forensic Glossary") },
                                     leadingIcon = {
                                         Icon(
@@ -587,6 +619,24 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text("Audit Folder", color = QAudioColors.TextPrimary)
+                                }
+                                if (savedReports.isNotEmpty()) {
+                                    androidx.compose.material3.TextButton(
+                                        onClick = { viewModel.openReportsBrowser(context) }
+                                    ) {
+                                        Icon(
+                                            Icons.Default.History,
+                                            contentDescription = null,
+                                            tint = animatedTheme.accent,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            "View Saved Audits (${savedReports.size})",
+                                            color = animatedTheme.accent,
+                                            fontSize = 13.sp
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -747,7 +797,12 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
                                         isFullScreen = false
                                     )
-                                    FrequencyBandSummaryCard(result = state.result)
+                                    FrequencyBandSummaryCard(
+                                        result = state.result,
+                                        playbackProgress = playbackProgress,
+                                        isPlaying = isPlaying,
+                                        dbFloor = settings.dbFloor
+                                    )
                                 }
                                 1 -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                     SpectrumRtaView(
@@ -756,7 +811,12 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         playbackProgress = playbackProgress,
                                         isPlaying = isPlaying
                                     )
-                                    FrequencyBandSummaryCard(result = state.result)
+                                    FrequencyBandSummaryCard(
+                                        result = state.result,
+                                        playbackProgress = playbackProgress,
+                                        isPlaying = isPlaying,
+                                        dbFloor = settings.dbFloor
+                                    )
                                 }
                                 2 -> LoudnessView(
                                     result = state.result,
@@ -781,6 +841,58 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         }
                     }
                 }
+                }
+
+                // Floating pill to jump back to minimized or background-running Folder Audit
+                if (!batchDialogVisible && (batchScanState is BatchScanUiState.Scanning || batchScanState is BatchScanUiState.Complete)) {
+                    val pillText = when (val b = batchScanState) {
+                        is BatchScanUiState.Scanning -> when {
+                            b.isDiscovering -> "Audit: Finding files (${b.discoveredCount})…"
+                            b.isPaused -> "Audit Paused • ${b.currentIndex}/${b.totalCount} — View"
+                            else -> "Auditing ${b.currentIndex}/${b.totalCount} — View"
+                        }
+                        is BatchScanUiState.Complete -> {
+                            val flg = b.items.count {
+                                it.verdict == com.qaudio.nativebridge.ForensicVerdict.UPSAMPLED_CD ||
+                                    it.verdict == com.qaudio.nativebridge.ForensicVerdict.LOSSY_TRANSCODE ||
+                                    it.verdict == com.qaudio.nativebridge.ForensicVerdict.FAKE_24BIT
+                            }
+                            if (flg > 0) "Audit: ${b.items.size} tracks · $flg flagged — View"
+                            else "Audit: ${b.items.size} tracks — View"
+                        }
+                        else -> ""
+                    }
+                    Surface(
+                        onClick = { viewModel.openBatchDialog() },
+                        shape = RoundedCornerShape(50),
+                        color = Color(0xEE14202A),
+                        border = BorderStroke(1.dp, animatedTheme.accent.copy(alpha = 0.55f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.FolderOpen,
+                                contentDescription = null,
+                                tint = animatedTheme.accent,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = pillText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = QAudioColors.TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -947,11 +1059,37 @@ fun InspectScreen(viewModel: InspectViewModel) {
     )
 
     BatchScanDialog(
+        visible = batchDialogVisible,
+        showReports = batchShowReports,
         state = batchScanState,
+        savedReports = savedReports,
         onPickFolder = { folderPicker.launch(null) },
-        onStopScan = { viewModel.stopBatchScan() },
+        onPauseScan = { viewModel.pauseBatchScan(context) },
+        onResumeScan = { viewModel.resumeBatchScan() },
+        onStopScan = { viewModel.stopBatchScan(context) },
+        onMinimize = { viewModel.minimizeBatchScan() },
+        onToggleReports = { show -> viewModel.setBatchShowReports(context, show) },
+        onOpenReport = { id -> viewModel.loadSavedReport(context, id) },
+        onDeleteReport = { id -> viewModel.deleteSavedReport(context, id) },
+        onExportCsv = { folderName, filterLabel, items, skipped ->
+            viewModel.exportBatchCsv(context, folderName, filterLabel, items, skipped)
+        },
+        onShareMarkdown = { folderName, filterLabel, items, skipped ->
+            val text = buildFolderAuditMarkdown(folderName, filterLabel, items, skipped)
+            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Q-Audio Folder Audit: $folderName ($filterLabel)")
+                putExtra(Intent.EXTRA_TEXT, text)
+            }
+            runCatching {
+                context.startActivity(Intent.createChooser(shareIntent, "Share Folder Audit Report"))
+            }
+        },
         onOpenTrack = { item, allItems ->
             viewModel.openBatchItem(context, item.uri, allItems)
+        },
+        onRunNullTestPair = { a, b ->
+            viewModel.runNullTestPair(context, a.uri, b.uri)
         },
         onDismiss = { viewModel.clearBatchScan() }
     )

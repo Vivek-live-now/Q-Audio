@@ -1,6 +1,7 @@
 package com.qaudio.ui
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
@@ -18,6 +19,9 @@ import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeAudioEngine
 import com.qaudio.nativebridge.NativeNullTestResult
 import com.qaudio.ui.components.SpectrogramPalette
+import com.qaudio.ui.export.FolderReportStore
+import com.qaudio.ui.export.SavedFolderReport
+import com.qaudio.ui.export.SavedReportMeta
 import com.qaudio.ui.export.SpectrogramExporter
 import com.qaudio.ui.theme.AlbumPaletteExtractor
 import com.qaudio.ui.theme.DynamicLabTheme
@@ -78,7 +82,22 @@ data class BatchScanItem(
     val integratedLufs: Float,
     val drScore: Int,
     val truePeakDbtp: Float,
-    val clippedSamples: Int
+    val clippedSamples: Int,
+    val relativePath: String = "",
+    val strictOverSamples: Int = 0,
+    val intersampleOvers: Int = 0,
+    val loudnessRangeLu: Float = 0f,
+    val durationSeconds: Double = 0.0,
+    val bitRate: Long = 0L,
+    val isLosslessCodec: Boolean = false,
+    val explanation: String = ""
+)
+
+data class SkippedScanItem(
+    val uri: String,
+    val fileName: String,
+    val relativePath: String = "",
+    val reason: String
 )
 
 sealed interface BatchScanUiState {
@@ -88,11 +107,24 @@ sealed interface BatchScanUiState {
         val currentIndex: Int,
         val totalCount: Int,
         val currentFile: String,
-        val items: List<BatchScanItem>
+        val items: List<BatchScanItem>,
+        val skippedItems: List<SkippedScanItem> = emptyList(),
+        val isDiscovering: Boolean = false,
+        val discoveredCount: Int = 0,
+        val isPaused: Boolean = false,
+        val elapsedMs: Long = 0L,
+        val avgMsPerTrack: Long = 0L,
+        val reportId: String = "",
+        val folderTreeUri: String = ""
     ) : BatchScanUiState
     data class Complete(
         val folderName: String,
-        val items: List<BatchScanItem>
+        val items: List<BatchScanItem>,
+        val skippedItems: List<SkippedScanItem> = emptyList(),
+        val reportId: String = "",
+        val savedAtMs: Long = 0L,
+        val isPartial: Boolean = false,
+        val folderTreeUri: String = ""
     ) : BatchScanUiState
     data class Error(val message: String) : BatchScanUiState
 }
@@ -132,6 +164,15 @@ class InspectViewModel : ViewModel() {
     private val _batchScanState = MutableStateFlow<BatchScanUiState>(BatchScanUiState.Idle)
     val batchScanState: StateFlow<BatchScanUiState> = _batchScanState.asStateFlow()
 
+    private val _batchDialogVisible = MutableStateFlow(false)
+    val batchDialogVisible: StateFlow<Boolean> = _batchDialogVisible.asStateFlow()
+
+    private val _batchShowReports = MutableStateFlow(false)
+    val batchShowReports: StateFlow<Boolean> = _batchShowReports.asStateFlow()
+
+    private val _savedReports = MutableStateFlow<List<SavedReportMeta>>(emptyList())
+    val savedReports: StateFlow<List<SavedReportMeta>> = _savedReports.asStateFlow()
+
     private val _statusMessage = MutableStateFlow<String?>(null)
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
@@ -143,8 +184,10 @@ class InspectViewModel : ViewModel() {
     private var queueUris: List<Uri> = emptyList()
     private var queueIndex: Int = 0
     private var lastUri: Uri? = null
+    private var lastNullUriA: Uri? = null
     private var lastNullUriB: Uri? = null
     private var lastNullChannelMode: Int = 0
+    private var cachedNullResultA: NativeAnalysisResult? = null
     private var cachedNullResultB: NativeAnalysisResult? = null
     private var mediaPlayer: MediaPlayer? = null
     private var progressJob: Job? = null
@@ -154,6 +197,13 @@ class InspectViewModel : ViewModel() {
     private var resumeAfterSeek: Boolean = false
     private var batchJob: Job? = null
     @Volatile private var batchScanGen: Long = 0L
+    @Volatile private var batchPaused: Boolean = false
+    @Volatile private var batchItemsSnapshot: List<BatchScanItem> = emptyList()
+    @Volatile private var batchSkippedSnapshot: List<SkippedScanItem> = emptyList()
+    @Volatile private var batchActiveFolder: String = ""
+    @Volatile private var batchActiveReportId: String = ""
+    @Volatile private var batchActiveTreeUri: String = ""
+    @Volatile private var batchTotalDiscovered: Int = 0
 
     fun analyzeUris(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
@@ -439,7 +489,9 @@ class InspectViewModel : ViewModel() {
 
     fun clearNullTest() {
         diffPlayer.releaseFile()
+        lastNullUriA = null
         lastNullUriB = null
+        cachedNullResultA = null
         cachedNullResultB = null
         _nullTestState.value = NullTestUiState.Idle
     }
@@ -461,9 +513,17 @@ class InspectViewModel : ViewModel() {
     }
 
     fun switchNullChannelMode(context: Context, mode: Int) {
+        val uriA = lastNullUriA ?: lastUri ?: return
         val uriB = lastNullUriB ?: return
         if (mode == lastNullChannelMode && _nullTestState.value is NullTestUiState.Success) return
-        runNullTest(context, uriB, channelMode = mode, reuseResultB = cachedNullResultB)
+        runNullTestInternal(
+            context = context,
+            uriA = uriA,
+            uriB = uriB,
+            channelMode = mode,
+            reuseResultA = cachedNullResultA,
+            reuseResultB = cachedNullResultB
+        )
     }
 
     fun runNullTest(
@@ -473,14 +533,50 @@ class InspectViewModel : ViewModel() {
         reuseResultB: NativeAnalysisResult? = null
     ) {
         val uriA = lastUri ?: return
+        val currentSuccess = uiState.value as? InspectUiState.Success
+        runNullTestInternal(
+            context = context,
+            uriA = uriA,
+            uriB = uriB,
+            channelMode = channelMode,
+            reuseResultA = currentSuccess?.result,
+            reuseResultB = reuseResultB
+        )
+    }
+
+    fun runNullTestPair(context: Context, uriA: Uri, uriB: Uri) {
+        minimizeBatchScan()
+        runNullTestInternal(
+            context = context,
+            uriA = uriA,
+            uriB = uriB,
+            channelMode = 0,
+            reuseResultA = null,
+            reuseResultB = null
+        )
+    }
+
+    private fun runNullTestInternal(
+        context: Context,
+        uriA: Uri,
+        uriB: Uri,
+        channelMode: Int,
+        reuseResultA: NativeAnalysisResult?,
+        reuseResultB: NativeAnalysisResult?
+    ) {
         stopPlayback()
         diffPlayer.releaseFile()
+        lastNullUriA = uriA
         lastNullUriB = uriB
         lastNullChannelMode = channelMode
 
         val appCtx = context.applicationContext
         val currentSuccess = uiState.value as? InspectUiState.Success
-        val nameA = currentSuccess?.fileName ?: resolveFileName(appCtx, uriA)
+        val nameA = if (reuseResultA != null && lastUri == uriA) {
+            currentSuccess?.fileName ?: resolveFileName(appCtx, uriA)
+        } else {
+            resolveFileName(appCtx, uriA)
+        }
         val nameB = resolveFileName(appCtx, uriB)
         _nullTestState.value = NullTestUiState.Loading(nameA, nameB)
 
@@ -498,6 +594,7 @@ class InspectViewModel : ViewModel() {
                 val diffFile = java.io.File(appCtx.cacheDir, "qaudio_null_diff.f32")
                 diffFile.delete()
 
+                var resA: NativeAnalysisResult? = reuseResultA
                 var resB: NativeAnalysisResult? = reuseResultB
                 val res = pfdA.use { a ->
                     pfdB.use { b ->
@@ -509,6 +606,14 @@ class InspectViewModel : ViewModel() {
                             channelMode = channelMode,
                             diffFloatPath = diffFile.absolutePath
                         )
+                        if (resA == null) {
+                            resA = NativeAudioEngine.analyzeFd(
+                                fd = a.fd,
+                                fftSize = current.fftSize,
+                                windowType = current.windowType,
+                                channelMode = 0
+                            )
+                        }
                         if (resB == null) {
                             resB = NativeAudioEngine.analyzeFd(
                                 fd = b.fd,
@@ -524,6 +629,7 @@ class InspectViewModel : ViewModel() {
                     diffFile.delete()
                     _nullTestState.value = NullTestUiState.Error(res.error)
                 } else {
+                    cachedNullResultA = resA?.takeIf { it.error.isBlank() }
                     cachedNullResultB = resB?.takeIf { it.error.isBlank() }
                     diffPlayer.load(diffFile, res.targetSampleRate)
                     _nullTestState.value = NullTestUiState.Success(
@@ -531,7 +637,7 @@ class InspectViewModel : ViewModel() {
                         fileNameB = nameB,
                         result = res,
                         channelMode = channelMode,
-                        resultA = currentSuccess?.result,
+                        resultA = cachedNullResultA,
                         resultB = cachedNullResultB
                     )
                 }
@@ -558,27 +664,182 @@ class InspectViewModel : ViewModel() {
         }
     }
 
+    fun refreshSavedReports(context: Context) {
+        val appCtx = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            _savedReports.value = FolderReportStore.listReports(appCtx)
+        }
+    }
+
+    fun openBatchDialog() {
+        _batchShowReports.value = false
+        _batchDialogVisible.value = true
+    }
+
+    fun openReportsBrowser(context: Context) {
+        refreshSavedReports(context)
+        _batchShowReports.value = true
+        _batchDialogVisible.value = true
+    }
+
+    fun setBatchShowReports(context: Context, show: Boolean) {
+        if (show) refreshSavedReports(context)
+        _batchShowReports.value = show
+    }
+
+    fun minimizeBatchScan() {
+        _batchDialogVisible.value = false
+    }
+
     fun clearBatchScan() {
         batchScanGen++
+        batchPaused = false
         batchJob?.cancel()
         batchJob = null
+        _batchDialogVisible.value = false
+        _batchShowReports.value = false
         _batchScanState.value = BatchScanUiState.Idle
     }
 
-    fun stopBatchScan() {
+    fun pauseBatchScan(context: Context? = null) {
+        val cur = _batchScanState.value
+        if (cur !is BatchScanUiState.Scanning || cur.isPaused) return
+        batchPaused = true
+        _batchScanState.value = cur.copy(isPaused = true)
+        if (context != null && cur.items.isNotEmpty()) {
+            val appCtx = context.applicationContext
+            viewModelScope.launch(Dispatchers.IO) {
+                persistCurrentCheckpoint(appCtx, isPartial = true)
+            }
+        }
+    }
+
+    fun resumeBatchScan() {
+        val cur = _batchScanState.value
+        if (cur !is BatchScanUiState.Scanning || !cur.isPaused) return
+        batchPaused = false
+        _batchScanState.value = cur.copy(isPaused = false)
+    }
+
+    fun stopBatchScan(context: Context) {
         batchScanGen++
+        batchPaused = false
         batchJob?.cancel()
         batchJob = null
         val cur = _batchScanState.value
         if (cur is BatchScanUiState.Scanning) {
-            _batchScanState.value = BatchScanUiState.Complete(cur.folderName, cur.items)
+            val items = batchItemsSnapshot.ifEmpty { cur.items }
+            val skipped = batchSkippedSnapshot.ifEmpty { cur.skippedItems }
+            val savedAt = System.currentTimeMillis()
+            val appCtx = context.applicationContext
+            val reportId = cur.reportId.ifBlank { "audit_$savedAt" }
+            _batchScanState.value = BatchScanUiState.Complete(
+                folderName = cur.folderName,
+                items = items,
+                skippedItems = skipped,
+                reportId = reportId,
+                savedAtMs = savedAt,
+                isPartial = true,
+                folderTreeUri = cur.folderTreeUri
+            )
+            if (items.isNotEmpty() || skipped.isNotEmpty()) {
+                viewModelScope.launch(Dispatchers.IO) {
+                    FolderReportStore.saveReport(
+                        appCtx,
+                        SavedFolderReport(
+                            id = reportId,
+                            folderName = cur.folderName,
+                            folderTreeUri = cur.folderTreeUri,
+                            savedAtMs = savedAt,
+                            isPartial = true,
+                            totalDiscovered = cur.totalCount.coerceAtLeast(items.size + skipped.size),
+                            items = items,
+                            skippedItems = skipped
+                        )
+                    )
+                    _savedReports.value = FolderReportStore.listReports(appCtx)
+                }
+                _statusMessage.value = "Audit stopped — partial report saved (${items.size} tracks)."
+            }
         }
+    }
+
+    fun loadSavedReport(context: Context, reportId: String) {
+        val appCtx = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val loaded = FolderReportStore.loadReport(appCtx, reportId)
+            loaded.onSuccess { rep ->
+                // Stop any active scan before switching view to saved report
+                batchScanGen++
+                batchPaused = false
+                batchJob?.cancel()
+                batchJob = null
+                _batchScanState.value = BatchScanUiState.Complete(
+                    folderName = rep.folderName,
+                    items = rep.items,
+                    skippedItems = rep.skippedItems,
+                    reportId = rep.id,
+                    savedAtMs = rep.savedAtMs,
+                    isPartial = rep.isPartial,
+                    folderTreeUri = rep.folderTreeUri
+                )
+                _batchShowReports.value = false
+                _batchDialogVisible.value = true
+            }.onFailure { err ->
+                _statusMessage.value = "Could not open report: ${err.message ?: "corrupted file"}"
+            }
+        }
+    }
+
+    fun deleteSavedReport(context: Context, reportId: String) {
+        val appCtx = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            FolderReportStore.deleteReport(appCtx, reportId)
+            _savedReports.value = FolderReportStore.listReports(appCtx)
+        }
+    }
+
+    fun exportBatchCsv(
+        context: Context,
+        folderName: String,
+        filterLabel: String,
+        items: List<BatchScanItem>,
+        skipped: List<SkippedScanItem>
+    ) {
+        val appCtx = context.applicationContext
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = FolderReportStore.exportCsvToDownloads(appCtx, folderName, filterLabel, items, skipped)
+            _statusMessage.value = res.getOrElse { "CSV export failed: ${it.message ?: "unknown error"}" }
+        }
+    }
+
+    private fun persistCurrentCheckpoint(appCtx: Context, isPartial: Boolean) {
+        val reportId = batchActiveReportId
+        if (reportId.isBlank()) return
+        val items = batchItemsSnapshot
+        val skipped = batchSkippedSnapshot
+        if (items.isEmpty() && skipped.isEmpty()) return
+        FolderReportStore.saveReport(
+            appCtx,
+            SavedFolderReport(
+                id = reportId,
+                folderName = batchActiveFolder,
+                folderTreeUri = batchActiveTreeUri,
+                savedAtMs = System.currentTimeMillis(),
+                isPartial = isPartial,
+                totalDiscovered = batchTotalDiscovered.coerceAtLeast(items.size + skipped.size),
+                items = items,
+                skippedItems = skipped
+            )
+        )
+        _savedReports.value = FolderReportStore.listReports(appCtx)
     }
 
     fun openBatchItem(context: Context, itemUri: Uri, allItems: List<BatchScanItem>) {
         val uris = allItems.map { it.uri }
         val idx = uris.indexOf(itemUri).coerceAtLeast(0)
-        clearBatchScan()
+        // Minimize instead of clearing so the audit scan or report stays intact!
+        _batchDialogVisible.value = false
         if (uris.isNotEmpty()) {
             queueUris = uris
             queueIndex = idx
@@ -586,78 +847,234 @@ class InspectViewModel : ViewModel() {
         }
     }
 
+    private data class DiscoveredAudioDoc(
+        val uri: Uri,
+        val displayName: String,
+        val relativePath: String
+    )
+
     fun scanFolderTree(context: Context, treeUri: Uri) {
         val myGen = ++batchScanGen
+        batchPaused = false
         batchJob?.cancel()
         val appCtx = context.applicationContext
+
+        // Keep persistable read access so saved reports remain clickable across app restarts
+        runCatching {
+            appCtx.contentResolver.takePersistableUriPermission(
+                treeUri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+            )
+        }
+
         val folderName = DocumentsContract.getTreeDocumentId(treeUri)
             .substringAfterLast(':')
             .substringAfterLast('/')
             .ifBlank { "Selected Folder" }
+        val reportId = "audit_${System.currentTimeMillis()}"
+        val treeUriStr = treeUri.toString()
 
-        _batchScanState.value = BatchScanUiState.Scanning(folderName, 0, 0, "Listing files...", emptyList())
+        batchActiveFolder = folderName
+        batchActiveReportId = reportId
+        batchActiveTreeUri = treeUriStr
+        batchItemsSnapshot = emptyList()
+        batchSkippedSnapshot = emptyList()
+        batchTotalDiscovered = 0
+
+        _batchShowReports.value = false
+        _batchDialogVisible.value = true
+        _batchScanState.value = BatchScanUiState.Scanning(
+            folderName = folderName,
+            currentIndex = 0,
+            totalCount = 0,
+            currentFile = "Discovering audio files...",
+            items = emptyList(),
+            isDiscovering = true,
+            discoveredCount = 0,
+            isPaused = false,
+            reportId = reportId,
+            folderTreeUri = treeUriStr
+        )
 
         batchJob = viewModelScope.launch(Dispatchers.IO) {
             try {
-                val found = collectAudioDocuments(appCtx, treeUri, maxItems = 500) {
-                    !isActive || batchScanGen != myGen
-                }
+                var lastDiscoveryEmitMs = 0L
+                val found = collectAudioDocuments(
+                    context = appCtx,
+                    treeUri = treeUri,
+                    isStopped = { !isActive || batchScanGen != myGen },
+                    onDiscovered = { count, folderHint ->
+                        val now = android.os.SystemClock.elapsedRealtime()
+                        if (now - lastDiscoveryEmitMs >= 160L) {
+                            lastDiscoveryEmitMs = now
+                            _batchScanState.value = BatchScanUiState.Scanning(
+                                folderName = folderName,
+                                currentIndex = 0,
+                                totalCount = 0,
+                                currentFile = if (folderHint.isNotBlank()) "Scanning $folderHint ($count found)" else "Found $count audio files...",
+                                items = emptyList(),
+                                isDiscovering = true,
+                                discoveredCount = count,
+                                isPaused = false,
+                                reportId = reportId,
+                                folderTreeUri = treeUriStr
+                            )
+                        }
+                    }
+                )
                 if (!isActive || batchScanGen != myGen) return@launch
                 if (found.isEmpty()) {
                     _batchScanState.value = BatchScanUiState.Error("No supported audio files found in $folderName.")
                     return@launch
                 }
 
+                batchTotalDiscovered = found.size
                 val scanned = ArrayList<BatchScanItem>(found.size)
-                for ((idx, pair) in found.withIndex()) {
+                val skipped = ArrayList<SkippedScanItem>()
+                var activeElapsedMs = 0L
+                var lastEmitMs = 0L
+                var lastCheckpointCount = 0
+
+                for ((idx, doc) in found.withIndex()) {
+                    while (batchPaused && isActive && batchScanGen == myGen) {
+                        delay(120L)
+                    }
                     if (!isActive || batchScanGen != myGen) return@launch
-                    val (fileUri, displayName) = pair
-                    _batchScanState.value = BatchScanUiState.Scanning(
-                        folderName = folderName,
-                        currentIndex = idx + 1,
-                        totalCount = found.size,
-                        currentFile = displayName,
-                        items = scanned.toList()
-                    )
+
+                    val nowBefore = android.os.SystemClock.elapsedRealtime()
+                    val avgMs = if (idx > 0) activeElapsedMs / idx else 0L
+                    if (idx == 0 || nowBefore - lastEmitMs >= 180L || batchPaused) {
+                        lastEmitMs = nowBefore
+                        _batchScanState.value = BatchScanUiState.Scanning(
+                            folderName = folderName,
+                            currentIndex = idx + 1,
+                            totalCount = found.size,
+                            currentFile = doc.displayName,
+                            items = scanned.toList(),
+                            skippedItems = skipped.toList(),
+                            isDiscovering = false,
+                            discoveredCount = found.size,
+                            isPaused = batchPaused,
+                            elapsedMs = activeElapsedMs,
+                            avgMsPerTrack = avgMs,
+                            reportId = reportId,
+                            folderTreeUri = treeUriStr
+                        )
+                    }
+
+                    val tStart = android.os.SystemClock.elapsedRealtime()
                     try {
-                        val pfd = appCtx.contentResolver.openFileDescriptor(fileUri, "r") ?: continue
-                        val res = pfd.use { descriptor ->
-                            NativeAudioEngine.analyzeFd(
-                                fd = descriptor.fd,
-                                fftSize = 4096,
-                                windowType = 0,
-                                channelMode = 0,
-                                summaryOnly = true
-                            )
-                        }
-                        if (!isActive || batchScanGen != myGen) return@launch
-                        if (res.error.isBlank()) {
-                            scanned.add(
-                                BatchScanItem(
-                                    uri = fileUri,
-                                    fileName = displayName,
-                                    verdict = res.verdict,
-                                    codecName = res.codecName,
-                                    sampleRate = res.sampleRate,
-                                    effectiveBits = res.effectiveBits,
-                                    containerBits = res.containerBits,
-                                    detectedCutoffHz = res.detectedCutoffHz,
-                                    fileSizeBytes = res.fileSizeBytes,
-                                    integratedLufs = res.integratedLufs,
-                                    drScore = res.drScore,
-                                    truePeakDbtp = res.truePeakDbtp,
-                                    clippedSamples = res.clippedSamples
+                        val pfd = appCtx.contentResolver.openFileDescriptor(doc.uri, "r")
+                        if (pfd == null) {
+                            skipped.add(
+                                SkippedScanItem(
+                                    uri = doc.uri.toString(),
+                                    fileName = doc.displayName,
+                                    relativePath = doc.relativePath,
+                                    reason = "Unable to open file descriptor"
                                 )
                             )
+                        } else {
+                            val res = pfd.use { descriptor ->
+                                NativeAudioEngine.analyzeFd(
+                                    fd = descriptor.fd,
+                                    fftSize = 4096,
+                                    windowType = 0,
+                                    channelMode = 0,
+                                    summaryOnly = true
+                                )
+                            }
+                            if (!isActive || batchScanGen != myGen) return@launch
+                            if (res.error.isBlank()) {
+                                scanned.add(
+                                    BatchScanItem(
+                                        uri = doc.uri,
+                                        fileName = doc.displayName,
+                                        verdict = res.verdict,
+                                        codecName = res.codecName,
+                                        sampleRate = res.sampleRate,
+                                        effectiveBits = res.effectiveBits,
+                                        containerBits = res.containerBits,
+                                        detectedCutoffHz = res.detectedCutoffHz,
+                                        fileSizeBytes = res.fileSizeBytes,
+                                        integratedLufs = res.integratedLufs,
+                                        drScore = res.drScore,
+                                        truePeakDbtp = res.truePeakDbtp,
+                                        clippedSamples = res.clippedSamples,
+                                        relativePath = doc.relativePath,
+                                        strictOverSamples = res.strictOverSamples,
+                                        intersampleOvers = res.intersampleOvers,
+                                        loudnessRangeLu = res.loudnessRangeLu,
+                                        durationSeconds = res.durationSeconds,
+                                        bitRate = res.bitRate,
+                                        isLosslessCodec = res.isLosslessCodec,
+                                        explanation = res.explanation
+                                    )
+                                )
+                            } else {
+                                skipped.add(
+                                    SkippedScanItem(
+                                        uri = doc.uri.toString(),
+                                        fileName = doc.displayName,
+                                        relativePath = doc.relativePath,
+                                        reason = res.error.take(120)
+                                    )
+                                )
+                            }
                         }
                     } catch (ce: kotlinx.coroutines.CancellationException) {
                         throw ce
-                    } catch (_: Throwable) {
-                        // Skip individual corrupted/unreadable files cleanly without aborting folder audit
+                    } catch (t: Throwable) {
+                        skipped.add(
+                            SkippedScanItem(
+                                uri = doc.uri.toString(),
+                                fileName = doc.displayName,
+                                relativePath = doc.relativePath,
+                                reason = (t.message ?: t.javaClass.simpleName).take(120)
+                            )
+                        )
+                    }
+
+                    activeElapsedMs += (android.os.SystemClock.elapsedRealtime() - tStart).coerceAtLeast(0L)
+                    batchItemsSnapshot = scanned.toList()
+                    batchSkippedSnapshot = skipped.toList()
+
+                    val processedCount = scanned.size + skipped.size
+                    if (processedCount - lastCheckpointCount >= 10) {
+                        lastCheckpointCount = processedCount
+                        persistCurrentCheckpoint(appCtx, isPartial = true)
                     }
                 }
+
                 if (isActive && batchScanGen == myGen) {
-                    _batchScanState.value = BatchScanUiState.Complete(folderName, scanned.toList())
+                    val finalItems = scanned.toList()
+                    val finalSkipped = skipped.toList()
+                    val savedAt = System.currentTimeMillis()
+                    batchItemsSnapshot = finalItems
+                    batchSkippedSnapshot = finalSkipped
+                    FolderReportStore.saveReport(
+                        appCtx,
+                        SavedFolderReport(
+                            id = reportId,
+                            folderName = folderName,
+                            folderTreeUri = treeUriStr,
+                            savedAtMs = savedAt,
+                            isPartial = false,
+                            totalDiscovered = found.size,
+                            items = finalItems,
+                            skippedItems = finalSkipped
+                        )
+                    )
+                    _savedReports.value = FolderReportStore.listReports(appCtx)
+                    _batchScanState.value = BatchScanUiState.Complete(
+                        folderName = folderName,
+                        items = finalItems,
+                        skippedItems = finalSkipped,
+                        reportId = reportId,
+                        savedAtMs = savedAt,
+                        isPartial = false,
+                        folderTreeUri = treeUriStr
+                    )
                 }
             } catch (_: kotlinx.coroutines.CancellationException) {
                 // Cancelled cleanly
@@ -672,16 +1089,16 @@ class InspectViewModel : ViewModel() {
     private fun collectAudioDocuments(
         context: Context,
         treeUri: Uri,
-        maxItems: Int,
-        isStopped: () -> Boolean
-    ): List<Pair<Uri, String>> {
+        isStopped: () -> Boolean,
+        onDiscovered: (count: Int, folderHint: String) -> Unit
+    ): List<DiscoveredAudioDoc> {
         val audioExts = setOf("flac", "wav", "m4a", "alac", "mp3", "aac", "ogg", "opus", "dsf", "dff", "ape", "wv", "aiff", "aif")
-        val results = mutableListOf<Pair<Uri, String>>()
-        val queue = ArrayDeque<String>()
-        queue.add(DocumentsContract.getTreeDocumentId(treeUri))
+        val results = mutableListOf<DiscoveredAudioDoc>()
+        val queue = ArrayDeque<Pair<String, String>>()
+        queue.add(DocumentsContract.getTreeDocumentId(treeUri) to "")
 
-        while (queue.isNotEmpty() && results.size < maxItems && !isStopped()) {
-            val parentDocId = queue.removeFirst()
+        while (queue.isNotEmpty() && !isStopped()) {
+            val (parentDocId, parentRel) = queue.removeFirst()
             val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
             val projection = arrayOf(
                 DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -694,17 +1111,19 @@ class InspectViewModel : ViewModel() {
                     val nameCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_DISPLAY_NAME)
                     val mimeCol = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_MIME_TYPE)
                     if (idCol < 0) return@use
-                    while (cursor.moveToNext() && results.size < maxItems && !isStopped()) {
+                    while (cursor.moveToNext() && !isStopped()) {
                         val docId = cursor.getString(idCol) ?: continue
                         val name = if (nameCol >= 0) (cursor.getString(nameCol) ?: docId) else docId
                         val mime = if (mimeCol >= 0) (cursor.getString(mimeCol) ?: "") else ""
                         if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                            queue.addLast(docId)
+                            val subRel = if (parentRel.isBlank()) name else "$parentRel/$name"
+                            queue.addLast(docId to subRel)
                         } else {
                             val ext = name.substringAfterLast('.', "").lowercase()
                             if (mime.startsWith("audio/") || ext in audioExts) {
                                 val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                                results.add(docUri to name)
+                                results.add(DiscoveredAudioDoc(docUri, name, parentRel))
+                                onDiscovered(results.size, parentRel)
                             }
                         }
                     }
@@ -713,7 +1132,9 @@ class InspectViewModel : ViewModel() {
                 // Skip unreadable subfolder without breaking tree traversal
             }
         }
-        return results.distinctBy { it.first }.sortedBy { it.second.lowercase() }
+        return results
+            .distinctBy { it.uri }
+            .sortedWith(compareBy({ it.relativePath.lowercase() }, { it.displayName.lowercase() }))
     }
 
     override fun onCleared() {

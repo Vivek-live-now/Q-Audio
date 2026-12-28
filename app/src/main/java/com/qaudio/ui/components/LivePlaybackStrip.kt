@@ -49,7 +49,56 @@ import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
+import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
+
+/**
+ * Computes live relative 4-band energy (dB share of total frame power)
+ * matching FrequencyBandSummaryCard: Sub (<30 Hz), Bass (30–250 Hz),
+ * Mid (250–4k Hz), Treble (>4k Hz).
+ */
+fun computeLiveBandEnergy(
+    result: NativeAnalysisResult,
+    progress: Float,
+    dbFloor: Float
+): FloatArray? {
+    val cols = result.timeColumns
+    val bins = result.freqBins
+    val data = result.spectrogramDb
+    if (cols <= 0 || bins <= 0 || data.size < cols * bins || result.maxFreqHz <= 0f) return null
+
+    val posF = progress.coerceIn(0f, 1f) * (cols - 1).coerceAtLeast(1)
+    val col0 = posF.toInt().coerceIn(0, cols - 1)
+    val col1 = (col0 + 1).coerceAtMost(cols - 1)
+    val lerpT = posF - col0
+    val base0 = col0 * bins
+    val base1 = col1 * bins
+    val denom = (bins - 1).coerceAtLeast(1).toFloat()
+
+    val bandPow = DoubleArray(4)
+    for (b in 0 until bins) {
+        val db = (data[base0 + b] + (data[base1 + b] - data[base0 + b]) * lerpT).coerceAtLeast(dbFloor)
+        val linPow = if (db <= dbFloor + 0.5f) 0.0 else 10.0.pow(db.toDouble() / 10.0)
+        val fHz = (b.toFloat() / denom) * result.maxFreqHz
+        val idx = when {
+            fHz < 30f -> 0
+            fHz < 250f -> 1
+            fHz < 4000f -> 2
+            else -> 3
+        }
+        bandPow[idx] += linPow
+    }
+
+    val total = bandPow[0] + bandPow[1] + bandPow[2] + bandPow[3]
+    if (total <= 1e-18) {
+        return floatArrayOf(-120f, -120f, -120f, -120f)
+    }
+    return FloatArray(4) { i ->
+        val ratio = bandPow[i] / total
+        if (ratio <= 1e-12) -120f else (10.0 * log10(ratio)).toFloat().coerceIn(-120f, 0f)
+    }
+}
 
 private data class LiveFrameStats(
     val peakFreqKhz: Float,
@@ -311,6 +360,31 @@ fun LivePlaybackStrip(
                                     .fillMaxWidth()
                                     .height(20.dp)
                             )
+                        }
+                        if (result.hasExtendedStats) {
+                            val liveBands = remember(result, activeProgress, dbFloor) {
+                                computeLiveBandEnergy(result, activeProgress, dbFloor)
+                            }
+                            if (liveBands != null) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    listOf(
+                                        "Sub" to liveBands[0],
+                                        "Bass" to liveBands[1],
+                                        "Mid" to liveBands[2],
+                                        "Treb" to liveBands[3]
+                                    ).forEach { (lbl, db) ->
+                                        Text(
+                                            text = if (db <= -119f) "$lbl —" else String.format(Locale.US, "%s %.0f", lbl, db),
+                                            style = MonoReadoutStyle,
+                                            fontSize = 9.5.sp,
+                                            color = if (db >= -6f) dynTheme.accent else QAudioColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

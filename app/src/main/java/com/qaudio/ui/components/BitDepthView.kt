@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -627,10 +628,30 @@ private fun MetaRow(label: String, value: String) {
 @Composable
 fun FrequencyBandSummaryCard(
     result: NativeAnalysisResult,
+    playbackProgress: Float = 0f,
+    isPlaying: Boolean = false,
+    dbFloor: Float = -120f,
     modifier: Modifier = Modifier
 ) {
     if (!result.hasExtendedStats) return
     val dynTheme = LocalDynamicLabTheme.current
+    val liveActive = isPlaying || playbackProgress > 0.001f
+    val smoothedLive = remember(result) { floatArrayOf(-120f, -120f, -120f, -120f) }
+    val liveDb = remember(result, playbackProgress, dbFloor, liveActive) {
+        if (!liveActive) null
+        else computeLiveBandEnergy(result, playbackProgress, dbFloor)?.also { raw ->
+            for (i in 0 until 4) {
+                val prev = smoothedLive[i]
+                val target = raw[i]
+                val next = if (prev <= -119f) target
+                else if (target >= prev) prev + (target - prev) * 0.55f
+                else prev + (target - prev) * 0.22f
+                smoothedLive[i] = next
+                raw[i] = next
+            }
+        }
+    }
+
     val bands = listOf(
         Triple("Subsonic", "<30 Hz", result.bandSubsonicDb),
         Triple("Bass", "30–250 Hz", result.bandBassDb),
@@ -641,7 +662,10 @@ fun FrequencyBandSummaryCard(
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.08f)),
+        border = BorderStroke(
+            1.dp,
+            if (isPlaying) dynTheme.accent.copy(alpha = 0.35f) else Color.White.copy(alpha = 0.08f)
+        ),
         colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
     ) {
         Column(
@@ -656,13 +680,33 @@ fun FrequencyBandSummaryCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Relative Band Energy",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = QAudioColors.TextPrimary
+                    )
+                    if (liveActive) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(dynTheme.accent.copy(alpha = 0.18f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            Text(
+                                text = "LIVE",
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = dynTheme.accent
+                            )
+                        }
+                    }
+                }
                 Text(
-                    text = "Relative Band Energy",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = QAudioColors.TextPrimary
-                )
-                Text(
-                    text = "share of total dB ?",
+                    text = if (liveActive) "bar live · tick avg ?" else "share of total dB ?",
                     style = MaterialTheme.typography.labelSmall,
                     color = QAudioColors.TextSecondary
                 )
@@ -671,35 +715,55 @@ fun FrequencyBandSummaryCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                bands.forEach { (label, range, db) ->
-                    val frac = ((db + 40f) / 40f).coerceIn(0.03f, 1f)
+                bands.forEachIndexed { idx, (label, range, avgDb) ->
+                    val displayDb = if (liveDb != null) liveDb[idx] else avgDb
+                    val barFrac = ((displayDb + 40f) / 40f).coerceIn(0.03f, 1f)
+                    val avgFrac = ((avgDb + 40f) / 40f).coerceIn(0.03f, 1f)
                     Column(
                         modifier = Modifier.weight(1f),
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(label, style = MaterialTheme.typography.labelSmall, color = QAudioColors.TextSecondary)
                         Text(
-                            text = if (db <= -119f) "—" else String.format(Locale.US, "%.1f dB", db),
+                            text = if (displayDb <= -119f) "—" else String.format(Locale.US, "%.1f dB", displayDb),
                             style = MonoReadoutStyle,
                             fontSize = 11.sp,
-                            color = QAudioColors.TextPrimary
+                            color = if (liveDb != null && displayDb > avgDb + 1.5f) dynTheme.accent else QAudioColors.TextPrimary
                         )
-                        Box(
+                        androidx.compose.foundation.Canvas(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
+                                .height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
                                 .background(QAudioColors.ViewportBlack)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth(frac)
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(dynTheme.accent)
+                            drawRect(
+                                color = if (liveDb != null) dynTheme.accent else dynTheme.accent.copy(alpha = 0.9f),
+                                size = androidx.compose.ui.geometry.Size(size.width * barFrac, size.height)
                             )
+                            if (liveDb != null) {
+                                val tickX = (size.width * avgFrac).coerceIn(1f, size.width - 1f)
+                                drawLine(
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    start = androidx.compose.ui.geometry.Offset(tickX, 0f),
+                                    end = androidx.compose.ui.geometry.Offset(tickX, size.height),
+                                    strokeWidth = 2.5f
+                                )
+                            }
                         }
-                        Text(range, fontSize = 9.sp, color = QAudioColors.TextSecondary)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(range, fontSize = 9.sp, color = QAudioColors.TextSecondary)
+                            if (liveDb != null && avgDb > -119f) {
+                                Text(
+                                    text = String.format(Locale.US, "avg %.0f", avgDb),
+                                    fontSize = 8.5.sp,
+                                    color = QAudioColors.TextSecondary.copy(alpha = 0.72f)
+                                )
+                            }
+                        }
                     }
                 }
             }
