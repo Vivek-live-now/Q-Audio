@@ -125,6 +125,7 @@ import com.qaudio.ui.components.SpectrogramCanvas
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.components.SpectrumRtaView
 import com.qaudio.ui.components.StereoView
+import com.qaudio.ui.components.WaveScopeDialog
 import com.qaudio.ui.components.TransparentSheetNavigationBar
 import com.qaudio.ui.components.VerdictCard
 import com.qaudio.ui.components.sheetNavigationBarBottomPadding
@@ -142,6 +143,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
     val settings by viewModel.settings.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     val playbackProgress by viewModel.playbackProgress.collectAsState()
+    val waveScopeState by viewModel.waveScopeState.collectAsState()
     val nullTestState by viewModel.nullTestState.collectAsState()
     val batchScanState by viewModel.batchScanState.collectAsState()
     val batchDialogVisible by viewModel.batchDialogVisible.collectAsState()
@@ -379,7 +381,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         playbackProgress = playbackProgress,
                         isPlaying = isPlaying,
                         isFullScreen = true,
-                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
+                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+                        onInspectWave = { sec, lbl -> viewModel.inspectWaveAt(context, sec, lbl) }
                     )
                     3 -> StereoView(
                         result = success.result,
@@ -913,7 +916,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     result = state.result,
                                     playbackProgress = playbackProgress,
                                     isPlaying = isPlaying,
-                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
+                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+                                    onInspectWave = { sec, lbl -> viewModel.inspectWaveAt(context, sec, lbl) }
                                 )
                                 3 -> StereoView(
                                     result = state.result,
@@ -1153,6 +1157,14 @@ fun InspectScreen(viewModel: InspectViewModel) {
             viewModel.runNullTestPair(context, a.uri, b.uri)
         },
         onDismiss = { viewModel.clearBatchScan() }
+    )
+
+    WaveScopeDialog(
+        state = waveScopeState,
+        result = (uiState as? InspectUiState.Success)?.result,
+        playbackProgress = playbackProgress,
+        onJumpTo = { sec, lbl -> viewModel.inspectWaveAt(context, sec, lbl) },
+        onDismiss = { viewModel.clearWaveScope() }
     )
 
     ForensicGlossarySheet(

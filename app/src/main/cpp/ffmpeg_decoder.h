@@ -43,6 +43,14 @@ public:
         int32_t channelMode = 0,
         const std::string& diffFloatPath = ""
     ) const;
+
+    // Extracts a zoomed raw PCM window centered at centerSec plus its 4x Kaiser FIR curve.
+    WaveWindowData extractWaveWindowFromFd(
+        int fd,
+        double centerSec,
+        int32_t windowSamples = 256,
+        int32_t channelMode = 0
+    ) const;
 };
 
 } // namespace qaudio

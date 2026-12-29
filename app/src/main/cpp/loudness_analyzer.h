@@ -13,6 +13,15 @@ public:
     void pushFrames(const float* left, const float* right, size_t count);
     LoudnessStats finish() const;
 
+    // Reconstructs a 4x oversampled curve using the exact BS.1770-4 64-tap Kaiser FIR taps.
+    // Input must contain at least outCount samples starting at padLeft (with 8 samples left/right guard).
+    // Output point (k*4 + p) lies at exact fractional sample position k + 0.125 + p * 0.25.
+    static std::vector<float> reconstruct4xFir(
+        const std::vector<float>& padded,
+        size_t padLeft,
+        size_t outCount
+    );
+
 private:
     struct Biquad {
         double b0 = 1.0, b1 = 0.0, b2 = 0.0;

@@ -76,7 +76,10 @@ class NativeAnalysisResult(
     val liveBandEnergyTimeline: FloatArray = FloatArray(0),
     val dynamicsTimeline: FloatArray = FloatArray(0),
     val lufsHistogram: FloatArray = FloatArray(0),
-    val stereoTimeline: FloatArray = FloatArray(0)
+    val stereoTimeline: FloatArray = FloatArray(0),
+    val nebulaFreqBins: Int = 0,
+    val nebulaPanBins: Int = 0,
+    val nebulaGrid: FloatArray = FloatArray(0)
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)
@@ -303,4 +306,20 @@ object NativeAudioEngine {
         channelMode: Int = 0,
         diffFloatPath: String = ""
     ): NativeNullTestResult
+
+    external fun extractWaveWindowFd(
+        fd: Int,
+        centerSec: Double,
+        windowSamples: Int = 256,
+        channelMode: Int = 0
+    ): NativeWaveWindow
 }
+
+class NativeWaveWindow(
+    val error: String,
+    val sampleRate: Int,
+    val startSec: Double,
+    val channelLabel: String,
+    val rawSamples: FloatArray,
+    val reconstructed4x: FloatArray
+)

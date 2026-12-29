@@ -1,11 +1,13 @@
 package com.qaudio.ui.components
 
+import android.graphics.Bitmap
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -28,18 +30,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -308,6 +314,12 @@ fun StereoView(
             }
         }
 
+        if (result.nebulaFreqBins > 0 && result.nebulaPanBins > 0 &&
+            result.nebulaGrid.size >= result.nebulaFreqBins * result.nebulaPanBins
+        ) {
+            StereoNebulaCard(result = result)
+        }
+
         if (result.stereoTimeline.size >= 4) {
             StereoTimelineCard(
                 result = result,
@@ -338,6 +350,154 @@ fun StereoView(
             }
         }
     }
+}
+
+@Composable
+private fun StereoNebulaCard(result: NativeAnalysisResult) {
+    val dynTheme = LocalDynamicLabTheme.current
+    val fBins = result.nebulaFreqBins
+    val pBins = result.nebulaPanBins
+    val grid = result.nebulaGrid
+
+    val nebulaBitmap = remember(grid, fBins, pBins) {
+        val pixels = IntArray(fBins * pBins)
+        for (row in 0 until fBins) {
+            // Flip vertically so low frequencies sit at bottom, high at top
+            val dstRow = (fBins - 1) - row
+            for (col in 0 until pBins) {
+                val v = grid[row * pBins + col].coerceIn(0f, 1f)
+                pixels[dstRow * pBins + col] = nebulaColorArgb(v)
+            }
+        }
+        Bitmap.createBitmap(pixels, pBins, fBins, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glossaryTrigger("nebula_scope"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Stereo Nebula (Frequency × Pan) ?",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QAudioColors.TextPrimary
+                )
+                Text(
+                    text = "L/R STFT",
+                    style = MonoReadoutStyle,
+                    fontSize = 10.sp,
+                    color = QAudioColors.TextSecondary
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(172.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(QAudioColors.ViewportBlack)
+            ) {
+                Image(
+                    bitmap = nebulaBitmap,
+                    contentDescription = "Stereo Nebula Frequency by Pan Heatmap",
+                    contentScale = ContentScale.FillBounds,
+                    filterQuality = FilterQuality.Low,
+                    modifier = Modifier.fillMaxSize()
+                )
+                // Crisp center axis hairline & subtle frequency labels
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val cx = size.width * 0.5f
+                    drawLine(
+                        color = Color.White.copy(alpha = 0.22f),
+                        start = Offset(cx, 0f),
+                        end = Offset(cx, size.height),
+                        strokeWidth = 1f
+                    )
+                    // Subtle gridlines at 25%, 50%, 75% height
+                    listOf(0.25f, 0.5f, 0.75f).forEach { frac ->
+                        val y = size.height * frac
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.10f),
+                            start = Offset(0f, y),
+                            end = Offset(size.width, y),
+                            strokeWidth = 1f
+                        )
+                    }
+                }
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = 6.dp, top = 4.dp, bottom = 4.dp)
+                        .fillMaxSize(),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    val topKhz = String.format(Locale.US, "%.0fk", (result.sampleRate * 0.5f) / 1000f)
+                    Text(topKhz, fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.65f))
+                    Text("2k", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.55f))
+                    Text("200", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.55f))
+                    Text("20", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.65f))
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Hard Left", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text("Center (Mono)", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text("Hard Right", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+            }
+            Text(
+                text = "High-frequency narrowing may reflect mixing choices, stereo encoding, or joint-stereo processing.",
+                fontSize = 9.5.sp,
+                color = QAudioColors.TextSecondary.copy(alpha = 0.80f)
+            )
+        }
+    }
+}
+
+private fun nebulaColorArgb(t: Float): Int {
+    val v = t.coerceIn(0f, 1f)
+    if (v <= 0.01f) return android.graphics.Color.rgb(7, 10, 18)
+    val r: Int
+    val g: Int
+    val b: Int
+    when {
+        v < 0.28f -> {
+            val k = v / 0.28f
+            r = (7 + k * 8).toInt()
+            g = (10 + k * 58).toInt()
+            b = (18 + k * 112).toInt()
+        }
+        v < 0.58f -> {
+            val k = (v - 0.28f) / 0.30f
+            r = (15 + k * 25).toInt()
+            g = (68 + k * 140).toInt()
+            b = (130 + k * 95).toInt()
+        }
+        v < 0.82f -> {
+            val k = (v - 0.58f) / 0.24f
+            r = (40 + k * 208).toInt()
+            g = (208 - k * 18).toInt()
+            b = (225 - k * 155).toInt()
+        }
+        else -> {
+            val k = (v - 0.82f) / 0.18f
+            r = (248 + k * 7).toInt()
+            g = (190 + k * 62).toInt()
+            b = (70 + k * 170).toInt()
+        }
+    }
+    return android.graphics.Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
 }
 
 @Composable

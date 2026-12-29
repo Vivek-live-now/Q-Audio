@@ -62,6 +62,7 @@ fun LoudnessView(
     isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
     onSeekFraction: ((Float) -> Unit)? = null,
+    onInspectWave: ((centerSec: Double, label: String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
@@ -440,6 +441,54 @@ fun LoudnessView(
                         valueColor = if (result.intersampleOvers > 0) QAudioColors.StatusWarning else QAudioColors.LabTeal,
                         glossaryKey = "intersample_overs"
                     )
+                    if (onInspectWave != null) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "Zoomable Wave Scope (PCM dots + 4× FIR)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = QAudioColors.TextSecondary
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = false,
+                                onClick = { onInspectWave(result.truePeakSec, "True Peak") },
+                                label = { Text("True Peak", fontSize = 10.5.sp) }
+                            )
+                            FilterChip(
+                                selected = false,
+                                onClick = { onInspectWave(result.samplePeakSec, "Sample Peak") },
+                                label = { Text("Sample Peak", fontSize = 10.5.sp) }
+                            )
+                            if (result.firstClipSec >= 0.0) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onInspectWave(result.firstClipSec, "1st Clip") },
+                                    label = { Text("1st Clip", fontSize = 10.5.sp) }
+                                )
+                            }
+                            if (result.longestClipSec >= 0.0) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = { onInspectWave(result.longestClipSec, "Longest Clip") },
+                                    label = { Text("Longest Clip", fontSize = 10.5.sp) }
+                                )
+                            }
+                            if (result.durationSeconds > 0.0) {
+                                FilterChip(
+                                    selected = false,
+                                    onClick = {
+                                        onInspectWave(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+                                    },
+                                    label = { Text("Playhead", fontSize = 10.5.sp) }
+                                )
+                            }
+                        }
+                    }
                 }
 
                 HorizontalDivider(

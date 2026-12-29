@@ -416,6 +416,30 @@ object ForensicGlossaryCatalog {
             }
         ),
         GlossaryEntry(
+            key = "nebula_scope",
+            title = "Stereo Nebula Scope (Frequency × Pan)",
+            category = "Stereo Forensics",
+            meaning = "2D heatmap built from packed L/R STFT frames plotting log frequency vertically (20 Hz to Nyquist) against energy pan horizontally (Hard Left to Hard Right). Shows where stereo width actually lives across the spectrum.",
+            targets = "Typical mix: centered bass (<120 Hz), wider mids/highs. Narrowing at high frequencies may reflect mixing choices, stereo encoding, or joint-stereo processing.",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Track average correlation %+.3f • M/S %+.1f dB.", it.stereoCorrelation, it.midSideRatioDb)
+                }
+            }
+        ),
+        GlossaryEntry(
+            key = "wave_scope",
+            title = "Zoomable Wave Scope (PCM + 4× FIR)",
+            category = "Loudness & Dynamics",
+            meaning = "Inspects exact decoded PCM samples alongside the BS.1770-4 64-tap 4× Kaiser FIR reconstructed curve around peaks, clips, or the playhead. Red dots above ±1.0 (0 dBFS) expose intersample overs that hide between raw samples.",
+            targets = "Clean master: 4× FIR curve stays below −1.0 dBTP (or 0.0 dBTP ceiling) with rounded transient peaks.",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Sample Peak %.2f dBFS • True Peak %+.2f dBTP • %,d intersample overs.", it.samplePeakDbfs, it.truePeakDbtp, it.intersampleOvers)
+                }
+            }
+        ),
+        GlossaryEntry(
             key = "stereo_timeline",
             title = "Correlation & Width Timeline",
             category = "Stereo Forensics",

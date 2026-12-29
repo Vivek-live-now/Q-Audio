@@ -860,4 +860,30 @@ LoudnessStats LoudnessAnalyzer::finish() const {
     return out;
 }
 
+std::vector<float> LoudnessAnalyzer::reconstruct4xFir(
+    const std::vector<float>& padded,
+    size_t padLeft,
+    size_t outCount
+) {
+    std::vector<float> out;
+    if (padded.empty() || outCount == 0 || padLeft >= padded.size()) return out;
+    const size_t n = padded.size();
+    out.reserve(outCount * 4);
+    for (size_t k = 0; k < outCount; ++k) {
+        const ptrdiff_t center = static_cast<ptrdiff_t>(padLeft + k);
+        for (int phase = 0; phase < 4; ++phase) {
+            const float* coef = kTruePeakFirRev[phase];
+            float acc = 0.0f;
+            for (int t = 0; t < kTpTaps; ++t) {
+                // t=7 -> center (s[k]), t=8 -> center+1 (s[k+1])
+                ptrdiff_t idx = center - 7 + t;
+                float s = (idx >= 0 && idx < static_cast<ptrdiff_t>(n)) ? padded[static_cast<size_t>(idx)] : 0.0f;
+                acc += coef[t] * s;
+            }
+            out.push_back(acc);
+        }
+    }
+    return out;
+}
+
 } // namespace qaudio

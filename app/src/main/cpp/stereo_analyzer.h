@@ -37,6 +37,20 @@ private:
     size_t pointStride_ = 64;
     size_t sampleCounter_ = 0;
     std::vector<float> points_;
+
+    // v1.6.0: Stereo Nebula STFT (packed complex L+iR FFT, log-freq x pan heatmap)
+    static constexpr int kNebulaFftSize = 1024;
+    static constexpr int kNebulaFreqBins = 64;
+    static constexpr int kNebulaPanBins = 49; // odd so bin 24 = exact center pan 0.0
+    size_t nebulaHop_ = 4096;
+    size_t nebulaSinceLast_ = 0;
+    int nebulaBufPos_ = 0;
+    std::vector<float> nebulaBufL_;
+    std::vector<float> nebulaBufR_;
+    std::vector<float> nebulaHann_;
+    std::vector<double> nebulaAccum_;
+    std::vector<int> nebulaBinToRow_;
+    void processNebulaFrame();
 };
 
 } // namespace qaudio

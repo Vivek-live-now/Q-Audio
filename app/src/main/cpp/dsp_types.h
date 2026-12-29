@@ -144,6 +144,19 @@ struct StereoStats {
     std::vector<float> vectorscopePoints;
     // v1.5.0: Interleaved [correlation (-1..+1 or -2 silent), width (0..1 or -1 silent)] @ 10 Hz (up to 3600)
     std::vector<float> stereoTimeline;
+    // v1.6.0: Stereo Nebula Scope — log-freq x pan heatmap [freqRow * panBins + panCol], normalized [0..1]
+    int32_t nebulaFreqBins = 0;
+    int32_t nebulaPanBins = 0;
+    std::vector<float> nebulaGrid;
+};
+
+struct WaveWindowData {
+    std::string error;
+    int32_t sampleRate = 0;
+    double startSec = 0.0;
+    std::string channelLabel;
+    std::vector<float> rawSamples;       // Exact decoded PCM samples
+    std::vector<float> reconstructed4x;  // 4x BS.1770-4 Kaiser FIR reconstructed curve
 };
 
 struct AnalysisReport {

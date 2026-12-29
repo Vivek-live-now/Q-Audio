@@ -34,7 +34,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I[F[F[F[F)V"
+        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I[F[F[F[FII[F)V"
     );
 
     jclass stringCls = env->FindClass("java/lang/String");
@@ -114,6 +114,9 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             env->NewFloatArray(0),
             env->NewFloatArray(0),
             env->NewFloatArray(0),
+            env->NewFloatArray(0),
+            0,
+            0,
             env->NewFloatArray(0)
         );
     }
@@ -302,7 +305,10 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         isSummary ? emptyFloats() : toFloatArray(l.liveBandEnergyTimeline),
         isSummary ? emptyFloats() : toFloatArray(l.dynamicsTimeline),
         isSummary ? emptyFloats() : toFloatArray(l.lufsHistogram),
-        isSummary ? emptyFloats() : toFloatArray(st.stereoTimeline)
+        isSummary ? emptyFloats() : toFloatArray(st.stereoTimeline),
+        isSummary ? 0 : st.nebulaFreqBins,
+        isSummary ? 0 : st.nebulaPanBins,
+        isSummary ? emptyFloats() : toFloatArray(st.nebulaGrid)
     );
 }
 
@@ -381,5 +387,45 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_compareFds(
         toFloatArray(spec.magnitudesDb),
         toFloatArray(spec.meanSpectrumDb),
         toFloatArray(spec.peakSpectrumDb)
+    );
+}
+
+extern "C" JNIEXPORT jobject JNICALL
+Java_com_qaudio_nativebridge_NativeAudioEngine_extractWaveWindowFd(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jint fd,
+    jdouble centerSec,
+    jint windowSamples,
+    jint channelMode
+) {
+    qaudio::FfmpegDecoder decoder;
+    qaudio::WaveWindowData w = decoder.extractWaveWindowFromFd(
+        fd, centerSec, windowSamples, channelMode
+    );
+
+    jclass cls = env->FindClass("com/qaudio/nativebridge/NativeWaveWindow");
+    jmethodID ctor = env->GetMethodID(
+        cls,
+        "<init>",
+        "(Ljava/lang/String;IDLjava/lang/String;[F[F)V"
+    );
+
+    auto toFloatArray = [&](const std::vector<float>& vec) {
+        jfloatArray arr = env->NewFloatArray(static_cast<jsize>(vec.size()));
+        if (!vec.empty()) {
+            env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(vec.size()), vec.data());
+        }
+        return arr;
+    };
+
+    return env->NewObject(
+        cls, ctor,
+        env->NewStringUTF(w.error.c_str()),
+        w.sampleRate,
+        w.startSec,
+        env->NewStringUTF(w.channelLabel.c_str()),
+        toFloatArray(w.rawSamples),
+        toFloatArray(w.reconstructed4x)
     );
 }

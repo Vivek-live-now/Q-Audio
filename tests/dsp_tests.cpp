@@ -780,6 +780,68 @@ int main() {
         std::cout << "[Test 31] Stereo 10 Hz timeline (mono/pan/inverted) OK\n";
     }
 
+    // 32) Stereo Nebula Scope (packed L+iR STFT frequency x pan heatmap)
+    {
+        constexpr int fs = 48000;
+        qaudio::StereoAnalyzer sa;
+        sa.reset(fs, 2, 0.25);
+        const size_t n = fs / 4; // 12000 samples
+        std::vector<float> L(n), R(n);
+        for (size_t i = 0; i < n; ++i) {
+            // Hard-left 440 Hz + Hard-right 8000 Hz + Centered 1500 Hz
+            float lowL = 0.6f * std::sin(2.0 * 3.14159265358979323846 * 440.0 * i / fs);
+            float hiR = 0.6f * std::sin(2.0 * 3.14159265358979323846 * 8000.0 * i / fs);
+            float midC = 0.4f * std::sin(2.0 * 3.14159265358979323846 * 1500.0 * i / fs);
+            L[i] = lowL + midC;
+            R[i] = hiR + midC;
+        }
+        sa.pushFrames(L.data(), R.data(), n);
+        auto st = sa.finish();
+        assert(st.nebulaFreqBins == 64 && st.nebulaPanBins == 49);
+        assert(st.nebulaGrid.size() == 64 * 49);
+
+        // Find dominant pan column for low rows (row 20..32 -> ~440 Hz), mid rows (34..42 -> ~1.5k), high rows (50..56 -> ~8k)
+        auto peakCol = [&](int rStart, int rEnd) {
+            float best = -1.0f; int bestC = -1;
+            for (int r = rStart; r <= rEnd; ++r) {
+                for (int c = 0; c < 49; ++c) {
+                    float v = st.nebulaGrid[r * 49 + c];
+                    if (v > best) { best = v; bestC = c; }
+                }
+            }
+            return bestC;
+        };
+        int cLow = peakCol(20, 32);
+        int cMid = peakCol(34, 42);
+        int cHigh = peakCol(50, 56);
+        assert(cLow <= 4);             // Hard Left
+        assert(std::abs(cMid - 24) <= 2); // Center
+        assert(cHigh >= 44);           // Hard Right
+        std::cout << "[Test 32] Stereo Nebula pan cols: 440Hz(L)=" << cLow
+                  << " 1.5kHz(C)=" << cMid << " 8kHz(R)=" << cHigh << " OK\n";
+    }
+
+    // 33) LoudnessAnalyzer::reconstruct4xFir exposes intersample overs between raw PCM dots
+    {
+        const size_t pad = 16;
+        const size_t body = 128;
+        std::vector<float> sig(pad + body + pad, 0.0f);
+        // Classic fs/4 intersample over: raw samples stay <= 0.98 (-0.18 dBFS), peak between samples > 1.3 (+2.3 dBTP)
+        for (size_t i = 0; i < sig.size(); ++i) {
+            sig[i] = 0.98f * std::sqrt(2.0f) * std::sin(2.0f * 3.14159265f * 0.25f * i + 3.14159265f * 0.25f);
+        }
+        float rawMax = 0.0f;
+        for (size_t i = pad; i < pad + body; ++i) rawMax = std::max(rawMax, std::abs(sig[i]));
+        auto fir = qaudio::LoudnessAnalyzer::reconstruct4xFir(sig, pad, body);
+        assert(fir.size() == body * 4);
+        float firMax = 0.0f;
+        for (float v : fir) firMax = std::max(firMax, std::abs(v));
+        assert(rawMax < 1.0f);
+        assert(firMax > 1.25f);
+        std::cout << "[Test 33] 4x FIR Wave Scope rawMax=" << rawMax
+                  << " firMax=" << firMax << " OK\n";
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

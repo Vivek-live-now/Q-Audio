@@ -19,6 +19,7 @@ import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.nativebridge.NativeAudioEngine
 import com.qaudio.nativebridge.NativeNullTestResult
+import com.qaudio.nativebridge.NativeWaveWindow
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.export.FolderReportStore
 import com.qaudio.ui.export.SavedFolderReport
@@ -159,6 +160,10 @@ class InspectViewModel : ViewModel() {
     private val _playbackProgress = MutableStateFlow(0f)
     val playbackProgress: StateFlow<Float> = _playbackProgress.asStateFlow()
 
+    private val _waveScopeState = MutableStateFlow<WaveScopeUiState>(WaveScopeUiState.Idle)
+    val waveScopeState: StateFlow<WaveScopeUiState> = _waveScopeState.asStateFlow()
+    private var waveScopeJob: Job? = null
+
     private val _nullTestState = MutableStateFlow<NullTestUiState>(NullTestUiState.Idle)
     val nullTestState: StateFlow<NullTestUiState> = _nullTestState.asStateFlow()
 
@@ -237,6 +242,8 @@ class InspectViewModel : ViewModel() {
 
     private fun analyzeUriInternal(context: Context, uri: Uri) {
         stopPlayback()
+        _waveScopeState.value = WaveScopeUiState.Idle
+        waveScopeJob?.cancel()
         lastUri = uri
         val appCtx = context.applicationContext
         val fileName = resolveFileName(appCtx, uri)
@@ -1225,9 +1232,47 @@ class InspectViewModel : ViewModel() {
             .sortedWith(compareBy({ it.relativePath.lowercase() }, { it.displayName.lowercase() }))
     }
 
+    fun inspectWaveAt(context: Context, centerSec: Double, label: String, windowSamples: Int = 256) {
+        val uri = lastUri ?: return
+        val appCtx = context.applicationContext
+        val chMode = _settings.value.channelMode
+        waveScopeJob?.cancel()
+        _waveScopeState.value = WaveScopeUiState.Loading(label, centerSec)
+        waveScopeJob = viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val pfd = appCtx.contentResolver.openFileDescriptor(uri, "r")
+                if (pfd == null) {
+                    _waveScopeState.value = WaveScopeUiState.Error("Unable to open audio file.")
+                    return@launch
+                }
+                val win = pfd.use { d ->
+                    NativeAudioEngine.extractWaveWindowFd(
+                        fd = d.fd,
+                        centerSec = centerSec,
+                        windowSamples = windowSamples,
+                        channelMode = chMode
+                    )
+                }
+                if (win.error.isNotEmpty() || win.rawSamples.isEmpty()) {
+                    _waveScopeState.value = WaveScopeUiState.Error(win.error.ifBlank { "No samples decoded." })
+                } else {
+                    _waveScopeState.value = WaveScopeUiState.Ready(label, centerSec, win)
+                }
+            } catch (t: Throwable) {
+                _waveScopeState.value = WaveScopeUiState.Error(t.message ?: "Wave extraction failed.")
+            }
+        }
+    }
+
+    fun clearWaveScope() {
+        waveScopeJob?.cancel()
+        _waveScopeState.value = WaveScopeUiState.Idle
+    }
+
     override fun onCleared() {
         super.onCleared()
         batchJob?.cancel()
+        waveScopeJob?.cancel()
         stopPlayback()
         diffPlayer.releaseFile()
     }

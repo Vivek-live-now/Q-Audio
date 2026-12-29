@@ -850,4 +850,190 @@ NullTestReport FfmpegDecoder::compareFds(
     return report;
 }
 
+WaveWindowData FfmpegDecoder::extractWaveWindowFromFd(
+    int fd,
+    double centerSec,
+    int32_t windowSamples,
+    int32_t channelMode
+) const {
+    WaveWindowData out;
+    if (fd < 0) {
+        out.error = "Invalid file descriptor.";
+        return out;
+    }
+    const int32_t winLen = std::clamp(windowSamples, 32, 1024);
+    const double targetSec = std::max(0.0, centerSec);
+
+    FdContext fdCtx{fd};
+    ::lseek(fd, 0, SEEK_SET);
+    auto* avioBuf = static_cast<unsigned char*>(av_malloc(kAvioBufSize));
+    if (!avioBuf) {
+        out.error = "Out of memory.";
+        return out;
+    }
+    AVIOContext* avioCtx = avio_alloc_context(
+        avioBuf, kAvioBufSize, 0, &fdCtx, readFdPacket, nullptr, seekFdPacket
+    );
+    AVFormatContext* fmtCtx = avformat_alloc_context();
+    AVCodecContext* codecCtx = nullptr;
+    AVPacket* pkt = nullptr;
+    AVFrame* frame = nullptr;
+
+    auto cleanup = [&]() {
+        if (frame) av_frame_free(&frame);
+        if (pkt) av_packet_free(&pkt);
+        if (codecCtx) avcodec_free_context(&codecCtx);
+        if (fmtCtx) {
+            avformat_close_input(&fmtCtx);
+        }
+        if (avioCtx) {
+            av_freep(&avioCtx->buffer);
+            avio_context_free(&avioCtx);
+        }
+    };
+
+    if (!avioCtx || !fmtCtx) {
+        cleanup();
+        out.error = "Failed to initialize audio context.";
+        return out;
+    }
+    fmtCtx->pb = avioCtx;
+    fmtCtx->flags |= AVFMT_FLAG_CUSTOM_IO;
+
+    if (avformat_open_input(&fmtCtx, nullptr, nullptr, nullptr) < 0 ||
+        avformat_find_stream_info(fmtCtx, nullptr) < 0) {
+        cleanup();
+        out.error = "Failed to open audio stream.";
+        return out;
+    }
+
+    const AVCodec* codec = nullptr;
+    int streamIdx = av_find_best_stream(fmtCtx, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
+    if (streamIdx < 0 || !codec) {
+        cleanup();
+        out.error = "No audio stream found.";
+        return out;
+    }
+
+    codecCtx = avcodec_alloc_context3(codec);
+    if (!codecCtx || avcodec_parameters_to_context(codecCtx, fmtCtx->streams[streamIdx]->codecpar) < 0 ||
+        avcodec_open2(codecCtx, codec, nullptr) < 0) {
+        cleanup();
+        out.error = "Failed to open audio decoder.";
+        return out;
+    }
+
+    const int32_t sr = std::max(8000, codecCtx->sample_rate);
+    const int chCount = std::max(1, codecCtx->ch_layout.nb_channels);
+    out.sampleRate = sr;
+
+    // Seek slightly before target so decoder bit-reservoir & FIR guard samples settle cleanly
+    constexpr int32_t kFirPad = 16;
+    const double preRollSec = std::max(0.0, targetSec - 0.10);
+    const AVRational tb = fmtCtx->streams[streamIdx]->time_base;
+    if (preRollSec > 0.0 && tb.num > 0 && tb.den > 0) {
+        int64_t seekTs = av_rescale_q(
+            static_cast<int64_t>(preRollSec * AV_TIME_BASE),
+            AV_TIME_BASE_Q,
+            tb
+        );
+        av_seek_frame(fmtCtx, streamIdx, seekTs, AVSEEK_FLAG_BACKWARD);
+        avcodec_flush_buffers(codecCtx);
+    }
+
+    const int64_t targetFrame = static_cast<int64_t>(std::llround(targetSec * sr));
+    const int64_t winStartFrame = std::max<int64_t>(0, targetFrame - (winLen / 2));
+    const int64_t capStartFrame = std::max<int64_t>(0, winStartFrame - kFirPad);
+    const int64_t capEndFrame = winStartFrame + winLen + kFirPad;
+
+    std::vector<float> capL;
+    std::vector<float> capR;
+    capL.reserve(static_cast<size_t>(capEndFrame - capStartFrame + 16));
+    capR.reserve(static_cast<size_t>(capEndFrame - capStartFrame + 16));
+
+    int64_t decodedFramePos = -1;
+    pkt = av_packet_alloc();
+    frame = av_frame_alloc();
+    bool done = false;
+
+    while (!done && av_read_frame(fmtCtx, pkt) >= 0) {
+        if (pkt->stream_index == streamIdx && avcodec_send_packet(codecCtx, pkt) >= 0) {
+            while (!done && avcodec_receive_frame(codecCtx, frame) >= 0) {
+                if (decodedFramePos < 0) {
+                    if (frame->best_effort_timestamp != AV_NOPTS_VALUE && tb.num > 0 && tb.den > 0) {
+                        double ptsSec = static_cast<double>(frame->best_effort_timestamp) * av_q2d(tb);
+                        decodedFramePos = std::max<int64_t>(0, static_cast<int64_t>(std::llround(ptsSec * sr)));
+                    } else {
+                        decodedFramePos = static_cast<int64_t>(std::llround(preRollSec * sr));
+                    }
+                }
+                const int64_t fStart = decodedFramePos;
+                const int64_t fEnd = decodedFramePos + frame->nb_samples;
+                if (fEnd > capStartFrame && fStart < capEndFrame) {
+                    for (int i = 0; i < frame->nb_samples; ++i) {
+                        int64_t absF = fStart + i;
+                        if (absF >= capStartFrame && absF < capEndFrame) {
+                            float sL = readSampleAsFloat(frame, 0, i);
+                            float sR = (chCount >= 2) ? readSampleAsFloat(frame, 1, i) : sL;
+                            capL.push_back(sL);
+                            capR.push_back(sR);
+                        }
+                    }
+                }
+                decodedFramePos = fEnd;
+                if (decodedFramePos >= capEndFrame) {
+                    done = true;
+                }
+            }
+        }
+        av_packet_unref(pkt);
+    }
+
+    cleanup();
+
+    if (capL.size() < static_cast<size_t>(kFirPad * 2 + 16)) {
+        out.error = "Unable to decode enough samples at that timestamp.";
+        return out;
+    }
+
+    // Choose channel: explicit L/R or whichever channel holds the larger peak in Auto/Mix mode
+    int useRight = 0;
+    if (chCount == 1) {
+        out.channelLabel = "Mono";
+    } else if (channelMode == 1) {
+        useRight = 0;
+        out.channelLabel = "L";
+    } else if (channelMode == 2) {
+        useRight = 1;
+        out.channelLabel = "R";
+    } else {
+        float peakL = 0.0f, peakR = 0.0f;
+        for (size_t i = 0; i < capL.size(); ++i) {
+            peakL = std::max(peakL, std::abs(capL[i]));
+            peakR = std::max(peakR, std::abs(capR[i]));
+        }
+        useRight = (peakR > peakL) ? 1 : 0;
+        out.channelLabel = (useRight == 1) ? "R" : "L";
+    }
+
+    const std::vector<float>& chosen = (useRight == 1) ? capR : capL;
+    const size_t padLeft = std::min<size_t>(
+        static_cast<size_t>(winStartFrame - capStartFrame),
+        chosen.size()
+    );
+    const size_t avail = (chosen.size() > padLeft)
+        ? (chosen.size() - padLeft)
+        : 0;
+    const size_t outCount = std::min<size_t>(winLen, avail);
+    if (outCount == 0) {
+        out.error = "Window out of bounds.";
+        return out;
+    }
+
+    out.startSec = static_cast<double>(winStartFrame) / static_cast<double>(sr);
+    out.rawSamples.assign(chosen.begin() + padLeft, chosen.begin() + padLeft + outCount);
+    out.reconstructed4x = LoudnessAnalyzer::reconstruct4xFir(chosen, padLeft, outCount);
+    return out;
+}
+
 } // namespace qaudio
