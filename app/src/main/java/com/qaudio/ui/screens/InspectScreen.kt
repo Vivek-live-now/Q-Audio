@@ -1164,7 +1164,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
         result = (uiState as? InspectUiState.Success)?.result,
         playbackProgress = playbackProgress,
         isPlaying = isPlaying,
-        onJumpTo = { sec, lbl -> viewModel.inspectWaveAt(context, sec, lbl) },
+        onJumpTo = { sec, lbl, silent -> viewModel.inspectWaveAt(context, sec, lbl, silent = silent) },
         onDismiss = { viewModel.clearWaveScope() }
     )
 

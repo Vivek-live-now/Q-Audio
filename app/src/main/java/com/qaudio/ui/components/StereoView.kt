@@ -232,35 +232,37 @@ fun StereoView(
                             drawPoints(
                                 points = offsets,
                                 pointMode = PointMode.Points,
-                                color = dynTheme.accent.copy(alpha = 0.14f),
-                                strokeWidth = 2.4f
+                                color = dynTheme.accent.copy(alpha = 0.12f),
+                                strokeWidth = 2.0f
                             )
                             val activeSlice = offsets.subList(activeStart, activeEnd + 1)
-                            val count = activeSlice.size
-                            val split1 = (count * 0.45f).toInt().coerceIn(0, count)
-                            val split2 = (count * 0.80f).toInt().coerceIn(split1, count)
-                            if (split1 > 0) {
-                                drawPoints(
-                                    points = activeSlice.subList(0, split1),
-                                    pointMode = PointMode.Points,
-                                    color = dynTheme.accent.copy(alpha = 0.42f),
-                                    strokeWidth = 3.2f
+                            if (activeSlice.size >= 2) {
+                                val ribbon = Path()
+                                ribbon.moveTo(activeSlice[0].x, activeSlice[0].y)
+                                for (k in 1 until activeSlice.size) {
+                                    val prev = activeSlice[k - 1]
+                                    val cur = activeSlice[k]
+                                    val midX = (prev.x + cur.x) * 0.5f
+                                    val midY = (prev.y + cur.y) * 0.5f
+                                    ribbon.quadraticTo(prev.x, prev.y, midX, midY)
+                                }
+                                ribbon.lineTo(activeSlice.last().x, activeSlice.last().y)
+                                // MiRA-style glowing golden-amber Lissajous ribbon (halo + body + hot core)
+                                val flameColor = Color(0xFFFFB830)
+                                drawPath(
+                                    path = ribbon,
+                                    color = flameColor.copy(alpha = 0.18f),
+                                    style = Stroke(width = 11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                                 )
-                            }
-                            if (split2 > split1) {
-                                drawPoints(
-                                    points = activeSlice.subList(split1, split2),
-                                    pointMode = PointMode.Points,
-                                    color = dynTheme.accent.copy(alpha = 0.85f),
-                                    strokeWidth = 4.0f
+                                drawPath(
+                                    path = ribbon,
+                                    color = flameColor.copy(alpha = 0.58f),
+                                    style = Stroke(width = 4.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                                 )
-                            }
-                            if (count > split2) {
-                                drawPoints(
-                                    points = activeSlice.subList(split2, count),
-                                    pointMode = PointMode.Points,
-                                    color = Color.White.copy(alpha = 0.96f),
-                                    strokeWidth = 4.6f
+                                drawPath(
+                                    path = ribbon,
+                                    color = Color(0xFFFFF3C4).copy(alpha = 0.96f),
+                                    style = Stroke(width = 1.8f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                                 )
                             }
                         } else {
@@ -469,49 +471,93 @@ private fun StereoNebulaCard(
                         drawLine(Color.White.copy(alpha = 0.09f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                     }
 
-                    // Live-reactive MiRA sparks (current + 3 trailing slices with smooth decay)
+                    // Continuous 60 FPS interpolated MiRA-style Nebula plume (zero isolated dots!)
                     if (hasLiveSparks) {
                         val slices = result.nebulaLiveSlices
                         val rows = result.nebulaLiveRows
                         val frames = result.nebulaLiveFrames
                         val stride = rows * 2
-                        val curIdx = (playbackProgress.coerceIn(0f, 1f) * (slices - 1)).roundToInt().coerceIn(0, slices - 1)
-                        val trails = 4
-                        for (age in (trails - 1) downTo 0) {
-                            val sIdx = (curIdx - age).coerceAtLeast(0)
-                            val decay = when (age) {
-                                0 -> 1.0f
-                                1 -> 0.62f
-                                2 -> 0.34f
-                                else -> 0.16f
+                        val posF = playbackProgress.coerceIn(0f, 1f) * (slices - 1).coerceAtLeast(1)
+                        val s0 = posF.toInt().coerceIn(0, slices - 1)
+                        val s1 = (s0 + 1).coerceAtMost(slices - 1)
+                        val lerpT = posF - s0
+
+                        // Helper to get smoothly interpolated (panNorm, mag) per row at any fractional slice
+                        val panArr = FloatArray(rows)
+                        val magArr = FloatArray(rows)
+                        val prevS = (s0 - 1).coerceAtLeast(0)
+                        for (r in 0 until rows) {
+                            val p0 = frames[s0 * stride + r * 2].toInt() and 0xFF
+                            val m0 = (frames[s0 * stride + r * 2 + 1].toInt() and 0xFF) / 255f
+                            val p1 = frames[s1 * stride + r * 2].toInt() and 0xFF
+                            val m1 = (frames[s1 * stride + r * 2 + 1].toInt() and 0xFF) / 255f
+                            val pm = frames[prevS * stride + r * 2].toInt() and 0xFF
+                            val mm = (frames[prevS * stride + r * 2 + 1].toInt() and 0xFF) / 255f
+
+                            val livePan = when {
+                                p0 < 255 && p1 < 255 -> ((p0 + (p1 - p0) * lerpT) / 254f)
+                                p0 < 255 -> p0 / 254f
+                                p1 < 255 -> p1 / 254f
+                                pm < 255 -> pm / 254f
+                                else -> 0.5f
                             }
-                            val base = sIdx * stride
-                            for (r in 0 until rows) {
-                                val panByte = frames[base + r * 2].toInt() and 0xFF
-                                val magByte = frames[base + r * 2 + 1].toInt() and 0xFF
-                                if (panByte >= 255 || magByte <= 12) continue
-                                val panNorm = (panByte / 254f).coerceIn(0f, 1f)
-                                val mag = (magByte / 255f).coerceIn(0f, 1f) * decay
-                                val freqNorm = r.toFloat() / (rows - 1).coerceAtLeast(1)
-                                val x = panNorm * size.width
-                                val y = size.height * (1f - freqNorm)
-                                val sparkColor = Color(nebulaMiraColorArgb(freqNorm, mag.coerceAtLeast(0.18f)))
-                                val spread = (6f + mag * 26f) * (if (age == 0) 1.0f else 0.78f)
-                                drawLine(
-                                    color = sparkColor.copy(alpha = (mag * 0.55f).coerceIn(0f, 0.85f)),
-                                    start = Offset((x - spread).coerceAtLeast(0f), y),
-                                    end = Offset((x + spread).coerceAtMost(size.width), y),
-                                    strokeWidth = 2.6f + mag * 2.2f,
-                                    cap = StrokeCap.Round
-                                )
-                                if (age <= 1) {
-                                    drawCircle(
-                                        color = Color.White.copy(alpha = (mag * 0.85f).coerceIn(0f, 0.95f)),
-                                        radius = 1.8f + mag * 2.8f,
-                                        center = Offset(x, y)
-                                    )
-                                }
+                            val liveMag = m0 + (m1 - m0) * lerpT
+                            val trailed = maxOf(liveMag, mm * 0.52f)
+                            panArr[r] = livePan.coerceIn(0.03f, 0.97f)
+                            magArr[r] = trailed.coerceIn(0f, 1f)
+                        }
+
+                        // Pass 1: Wide glowing volumetric aura plume (vertical gradient bands per row!)
+                        val rowH = (size.height / (rows - 1).coerceAtLeast(1)) * 1.65f
+                        for (r in 0 until rows) {
+                            val mag = magArr[r]
+                            if (mag <= 0.04f) continue
+                            val freqNorm = r.toFloat() / (rows - 1).coerceAtLeast(1)
+                            val y = size.height * (1f - freqNorm)
+                            val cxRow = panArr[r] * size.width
+                            val baseCol = Color(nebulaMiraHueArgb(freqNorm))
+                            val halfW = (size.width * (0.04f + mag * 0.16f)).coerceAtLeast(8f)
+                            drawLine(
+                                color = baseCol.copy(alpha = (mag * 0.28f).coerceIn(0f, 0.42f)),
+                                start = Offset((cxRow - halfW * 1.6f).coerceAtLeast(0f), y),
+                                end = Offset((cxRow + halfW * 1.6f).coerceAtMost(size.width), y),
+                                strokeWidth = rowH * 1.9f,
+                                cap = StrokeCap.Round
+                            )
+                            drawLine(
+                                color = baseCol.copy(alpha = (mag * 0.68f).coerceIn(0f, 0.85f)),
+                                start = Offset((cxRow - halfW * 0.72f).coerceAtLeast(0f), y),
+                                end = Offset((cxRow + halfW * 0.72f).coerceAtMost(size.width), y),
+                                strokeWidth = rowH * 1.15f,
+                                cap = StrokeCap.Round
+                            )
+                        }
+
+                        // Pass 2: Continuous glowing white-hot center spine connecting every frequency row
+                        val spine = Path()
+                        var started = false
+                        for (r in 0 until rows) {
+                            val mag = magArr[r]
+                            val freqNorm = r.toFloat() / (rows - 1).coerceAtLeast(1)
+                            val pt = Offset(panArr[r] * size.width, size.height * (1f - freqNorm))
+                            if (!started && mag > 0.05f) {
+                                spine.moveTo(pt.x, pt.y)
+                                started = true
+                            } else if (started && mag > 0.05f) {
+                                spine.lineTo(pt.x, pt.y)
                             }
+                        }
+                        if (started) {
+                            drawPath(
+                                path = spine,
+                                color = Color.White.copy(alpha = 0.28f),
+                                style = Stroke(width = 9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
+                            drawPath(
+                                path = spine,
+                                color = Color.White.copy(alpha = 0.72f),
+                                style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            )
                         }
                     }
                 }
@@ -605,9 +651,9 @@ private fun nebulaMiraColorArgb(freqNorm: Float, intensity: Float): Int {
         }
     }
 
-    val v = intensity.coerceIn(0f, 1f)
-    val glow = v.toDouble().pow(1.95).toFloat()
-    val core = ((v - 0.72f) / 0.28f).coerceIn(0f, 1f).let { it * it * 0.78f }
+                val v = intensity.coerceIn(0f, 1f)
+    val glow = v.toDouble().pow(1.45).toFloat()
+    val core = ((v - 0.68f) / 0.32f).coerceIn(0f, 1f).let { it * it * 0.82f }
 
     val r = (bgR + (baseR - bgR) * glow) * (1f - core) + 255f * core
     val g = (bgG + (baseG - bgG) * glow) * (1f - core) + 255f * core
@@ -618,6 +664,8 @@ private fun nebulaMiraColorArgb(freqNorm: Float, intensity: Float): Int {
         b.toInt().coerceIn(0, 255)
     )
 }
+
+private fun nebulaMiraHueArgb(freqNorm: Float): Int = nebulaMiraColorArgb(freqNorm, 1.0f)
 
 @Composable
 private fun StereoTimelineCard(

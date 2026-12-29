@@ -38,12 +38,12 @@ private:
     size_t sampleCounter_ = 0;
     std::vector<float> points_;
 
-    // v1.7.0: Crisp MiRA-style Nebula (4096-pt packed L+iR STFT) + live time-indexed sparks
+    // v1.7.1: High-rate smooth MiRA Nebula (up to 1600 slices ~8-10 Hz, pink-tilted continuous plume)
     static constexpr int kNebulaFftSize = 4096;
     static constexpr int kNebulaFreqBins = 96;
     static constexpr int kNebulaPanBins = 81; // odd so bin 40 = exact center pan 0.0
     static constexpr int kNebulaLiveRows = 48;
-    static constexpr int kNebulaMaxLiveSlices = 480;
+    static constexpr int kNebulaMaxLiveSlices = 1600;
     size_t nebulaHop_ = 4096;
     size_t nebulaSinceLast_ = 0;
     int nebulaBufPos_ = 0;

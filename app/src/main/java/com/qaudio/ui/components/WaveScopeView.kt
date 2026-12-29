@@ -35,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,24 +69,26 @@ fun WaveScopeDialog(
     result: NativeAnalysisResult?,
     playbackProgress: Float,
     isPlaying: Boolean = false,
-    onJumpTo: (centerSec: Double, label: String) -> Unit,
+    onJumpTo: (centerSec: Double, label: String, silent: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
     if (state is WaveScopeUiState.Idle) return
     val dynTheme = LocalDynamicLabTheme.current
     var followLive by remember { mutableStateOf(false) }
+    val latestProgress by rememberUpdatedState(playbackProgress)
+    val latestJump by rememberUpdatedState(onJumpTo)
 
-    // Auto-refresh Playhead snapshot during playback when LIVE follow is enabled
     val currentLabel = when (state) {
         is WaveScopeUiState.Ready -> state.label
         is WaveScopeUiState.Loading -> state.label
         else -> ""
     }
+    // Fixed stale-closure bug: reads latestProgress every cycle & updates silently without spinner flash!
     LaunchedEffect(followLive, isPlaying, currentLabel, result) {
         if (followLive && isPlaying && currentLabel == "Playhead" && result != null && result.durationSeconds > 0.0) {
             while (true) {
-                kotlinx.coroutines.delay(240L)
-                onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+                latestJump(latestProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead", true)
+                kotlinx.coroutines.delay(140L)
             }
         }
     }
@@ -135,10 +138,24 @@ fun WaveScopeDialog(
                     }
                     Text(sub, style = MonoReadoutStyle, fontSize = 10.5.sp, color = QAudioColors.TextSecondary)
                 }
+                if (result != null && result.durationSeconds > 0.0) {
+                    FilterChip(
+                        selected = followLive,
+                        onClick = {
+                            val next = !followLive
+                            followLive = next
+                            if (next) {
+                                onJumpTo(latestProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead", currentLabel == "Playhead")
+                            }
+                        },
+                        label = { Text(if (followLive) "LIVE ●" else "LIVE", fontSize = 10.sp, fontWeight = FontWeight.Bold) },
+                        modifier = Modifier.padding(end = 2.dp)
+                    )
+                }
                 if (result != null && currentLabel == "Playhead") {
                     IconButton(
                         onClick = {
-                            onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+                            onJumpTo(latestProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead", true)
                         }
                     ) {
                         Icon(Icons.Default.Refresh, contentDescription = "Refresh Playhead", tint = dynTheme.accent)
@@ -159,25 +176,25 @@ fun WaveScopeDialog(
                 ) {
                     FilterChip(
                         selected = (state as? WaveScopeUiState.Ready)?.label == "True Peak",
-                        onClick = { onJumpTo(result.truePeakSec, "True Peak") },
+                        onClick = { followLive = false; onJumpTo(result.truePeakSec, "True Peak", false) },
                         label = { Text("True Peak", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = (state as? WaveScopeUiState.Ready)?.label == "Sample Peak",
-                        onClick = { onJumpTo(result.samplePeakSec, "Sample Peak") },
+                        onClick = { followLive = false; onJumpTo(result.samplePeakSec, "Sample Peak", false) },
                         label = { Text("Sample Peak", fontSize = 11.sp) }
                     )
                     if (result.firstClipSec >= 0.0) {
                         FilterChip(
                             selected = (state as? WaveScopeUiState.Ready)?.label == "1st Clip",
-                            onClick = { onJumpTo(result.firstClipSec, "1st Clip") },
+                            onClick = { followLive = false; onJumpTo(result.firstClipSec, "1st Clip", false) },
                             label = { Text("1st Clip", fontSize = 11.sp) }
                         )
                     }
                     if (result.longestClipSec >= 0.0) {
                         FilterChip(
                             selected = (state as? WaveScopeUiState.Ready)?.label == "Longest Clip",
-                            onClick = { onJumpTo(result.longestClipSec, "Longest Clip") },
+                            onClick = { followLive = false; onJumpTo(result.longestClipSec, "Longest Clip", false) },
                             label = { Text("Longest Clip", fontSize = 11.sp) }
                         )
                     }
@@ -185,20 +202,9 @@ fun WaveScopeDialog(
                         FilterChip(
                             selected = currentLabel == "Playhead",
                             onClick = {
-                                onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+                                onJumpTo(latestProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead", currentLabel == "Playhead")
                             },
                             label = { Text("Playhead", fontSize = 11.sp) }
-                        )
-                        FilterChip(
-                            selected = followLive,
-                            onClick = {
-                                val next = !followLive
-                                followLive = next
-                                if (next) {
-                                    onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
-                                }
-                            },
-                            label = { Text(if (followLive) "LIVE ●" else "Auto LIVE", fontSize = 11.sp) }
                         )
                     }
                 }
@@ -217,12 +223,12 @@ fun WaveScopeDialog(
                 }
                 is WaveScopeUiState.Ready -> {
                     val win = state.window
-                    var zoom by remember(win) { mutableFloatStateOf(2f) }
-                    var panCenter by remember(win) { mutableFloatStateOf(0.5f) }
+                    var zoom by remember(state.label) { mutableFloatStateOf(2f) }
+                    var panCenter by remember(state.label) { mutableFloatStateOf(0.5f) }
                     var showDots by remember { mutableStateOf(true) }
                     var showCurve by remember { mutableStateOf(true) }
 
-                    LaunchedEffect(win) {
+                    LaunchedEffect(state.label) {
                         zoom = 2f
                         panCenter = 0.5f
                     }

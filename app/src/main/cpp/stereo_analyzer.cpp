@@ -59,9 +59,13 @@ void StereoAnalyzer::reset(int32_t sampleRate, int32_t channels, double expected
     points_.clear();
     points_.reserve(kMaxPlotPoints * 2);
 
-    // Nebula Scope: sample up to ~480 evenly spaced 4096-pt STFT frames (10.8 Hz @ 44.1 kHz)
-    // Powers both the crisp full-track spatial spectrogram and live-reactive playback sparks.
-    nebulaHop_ = std::max<size_t>(kNebulaFftSize / 2, static_cast<size_t>(estSamples / 360.0));
+    // Nebula Scope: sample ~10 Hz (capped cleanly at 1600 slices for 60 FPS interpolated playback!)
+    const double targetSlices = std::clamp(
+        (expectedDurationSeconds > 0.0 ? expectedDurationSeconds : 240.0) * 10.0,
+        120.0,
+        static_cast<double>(kNebulaMaxLiveSlices)
+    );
+    nebulaHop_ = std::max<size_t>(kNebulaFftSize / 2, static_cast<size_t>(estSamples / targetSlices));
     nebulaSinceLast_ = 0;
     nebulaBufPos_ = 0;
     nebulaBufL_.assign(kNebulaFftSize, 0.0f);
@@ -127,26 +131,38 @@ void StereoAnalyzer::processNebulaFrame() {
         rowPR[liveRow] += pR;
     }
 
-    // Store compact per-frame spark slice (pan 0..254, mag 0..255 relative to frame peak)
+    // Store compact per-frame ribbon slice with +3.5 dB/oct pink tilt so highs glow as vividly as bass!
+    // (pan 0..254, mag 0..255 relative to tilted frame peak)
+    const double fMinTilt = 20.0;
+    const double fMaxTilt = std::max(40.0, static_cast<double>(sampleRate_) * 0.5);
+    const double logSpanTilt = std::log2(fMaxTilt / fMinTilt);
+    double tiltedTot[kNebulaLiveRows] = {};
     double frameMax = 0.0;
     for (int r = 0; r < kNebulaLiveRows; ++r) {
         double tot = rowPL[r] + rowPR[r];
-        if (tot > frameMax) frameMax = tot;
+        if (tot <= 1e-13) continue;
+        double octaves = (static_cast<double>(r) / (kNebulaLiveRows - 1)) * logSpanTilt;
+        // +3.5 dB/octave power gain (10^(3.5*oct/10))
+        double gain = std::pow(10.0, (3.5 * octaves) / 10.0);
+        double tVal = tot * gain;
+        tiltedTot[r] = tVal;
+        if (tVal > frameMax) frameMax = tVal;
     }
     const size_t base = nebulaRawLiveFrames_.size();
     nebulaRawLiveFrames_.resize(base + kNebulaLiveRows * 2, 255);
-    if (frameMax > 1e-10) {
-        constexpr double kLiveFloorDb = -36.0;
+    if (frameMax > 1e-12) {
+        constexpr double kLiveFloorDb = -30.0;
         for (int r = 0; r < kNebulaLiveRows; ++r) {
+            double tVal = tiltedTot[r];
             double tot = rowPL[r] + rowPR[r];
-            if (tot <= 1e-12) {
+            if (tVal <= 1e-13 || tot <= 1e-13) {
                 nebulaRawLiveFrames_[base + r * 2] = 255;
                 nebulaRawLiveFrames_[base + r * 2 + 1] = 0;
                 continue;
             }
-            double relDb = 10.0 * std::log10(tot / frameMax);
+            double relDb = 10.0 * std::log10(tVal / frameMax);
             double norm = std::clamp((relDb - kLiveFloorDb) / (-kLiveFloorDb), 0.0, 1.0);
-            if (norm <= 0.04) {
+            if (norm <= 0.03) {
                 nebulaRawLiveFrames_[base + r * 2] = 255;
                 nebulaRawLiveFrames_[base + r * 2 + 1] = 0;
             } else {
@@ -306,7 +322,19 @@ StereoStats StereoAnalyzer::finish() const {
     blur1D(dense, tmpH, true);
     blur1D(tmpH, smooth, false);
 
-    // Crisp MiRA-style normalization: tight -38 dB floor + steep contrast curve (zero fog!)
+    // Apply +3.5 dB/oct pink tilt across rows for the static full-track Nebula too!
+    const double fMinTilt = 20.0;
+    const double fMaxTilt = std::max(40.0, static_cast<double>(sampleRate_) * 0.5);
+    const double logSpanTilt = std::log2(fMaxTilt / fMinTilt);
+    for (int r = 0; r < kNebulaFreqBins; ++r) {
+        double octaves = (static_cast<double>(r) / (kNebulaFreqBins - 1)) * logSpanTilt;
+        double gain = std::pow(10.0, (3.5 * octaves) / 10.0);
+        for (int c = 0; c < kNebulaPanBins; ++c) {
+            smooth[r * kNebulaPanBins + c] *= gain;
+        }
+    }
+
+    // Crisp MiRA-style normalization: tight -32 dB floor + balanced contrast curve
     double maxCell = 0.0;
     for (double v : smooth) {
         if (v > maxCell) maxCell = v;
@@ -315,7 +343,7 @@ StereoStats StereoAnalyzer::finish() const {
         out.nebulaFreqBins = kNebulaFreqBins;
         out.nebulaPanBins = kNebulaPanBins;
         out.nebulaGrid.resize(kNebulaFreqBins * kNebulaPanBins, 0.0f);
-        const double floorDb = -38.0;
+        const double floorDb = -32.0;
         for (size_t i = 0; i < smooth.size(); ++i) {
             double v = smooth[i];
             if (v <= 1e-15) {
@@ -323,8 +351,7 @@ StereoStats StereoAnalyzer::finish() const {
             } else {
                 double relDb = 10.0 * std::log10(v / maxCell);
                 double norm = std::clamp((relDb - floorDb) / (-floorDb), 0.0, 1.0);
-                // Steep contrast keeps quiet edges pure pitch-black while neon cores glow sharply
-                out.nebulaGrid[i] = static_cast<float>(std::pow(norm, 1.75));
+                out.nebulaGrid[i] = static_cast<float>(std::pow(norm, 1.45));
             }
         }
     }

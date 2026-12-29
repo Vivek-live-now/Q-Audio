@@ -415,17 +415,34 @@ fun SpectrumRtaView(
                     }
                 }
 
-                // Sample log-spaced Peak & Mean envelopes (max-pool inside each log slice so spikes stay sharp!)
-                fun sampleDb(arr: FloatArray, loHz: Float, hiHz: Float): Float {
+                // Smooth linear interpolation in dB below ~400 Hz (eliminates flat rectangular bass blocks!)
+                // and max-pool inside narrow upper-frequency log slices so treble transients stay sharp.
+                fun sampleInterpDb(arr: FloatArray, freqHz: Float): Float {
                     val last = arr.lastIndex
                     if (last <= 0) return dbFloor
-                    val i0 = ((loHz / maxF) * last).toInt().coerceIn(0, last)
-                    val i1 = ((hiHz / maxF) * last).toInt().coerceIn(i0, last)
-                    var best = dbFloor
-                    for (k in i0..i1) {
-                        if (arr[k] > best) best = arr[k]
+                    val pos = ((freqHz / maxF) * last).coerceIn(0f, last.toFloat())
+                    val i0 = pos.toInt().coerceIn(0, last)
+                    val i1 = (i0 + 1).coerceAtMost(last)
+                    val frac = pos - i0
+                    return arr[i0] + (arr[i1] - arr[i0]) * frac
+                }
+
+                fun sampleSliceDb(arr: FloatArray, loHz: Float, hiHz: Float): Float {
+                    val last = arr.lastIndex
+                    if (last <= 0) return dbFloor
+                    val f0 = ((loHz / maxF) * last)
+                    val f1 = ((hiHz / maxF) * last)
+                    return if (f1 - f0 <= 1.5f) {
+                        sampleInterpDb(arr, (loHz + hiHz) * 0.5f)
+                    } else {
+                        val i0 = f0.toInt().coerceIn(0, last)
+                        val i1 = f1.toInt().coerceIn(i0, last)
+                        var best = dbFloor
+                        for (k in i0..i1) {
+                            if (arr[k] > best) best = arr[k]
+                        }
+                        best
                     }
-                    return best
                 }
 
                 val peakLine = Path()
@@ -441,8 +458,8 @@ fun SpectrumRtaView(
                     val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
                     val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
                     val x = t * size.width
-                    val pNorm = ((sampleDb(peak, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
-                    val mNorm = ((sampleDb(mean, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
+                    val pNorm = ((sampleSliceDb(peak, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
+                    val mNorm = ((sampleSliceDb(mean, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
                     val py = size.height * (1f - pNorm)
                     val my = size.height * (1f - mNorm)
                     if (col == 0) {
@@ -476,13 +493,28 @@ fun SpectrumRtaView(
                         val tNext = ((col + 1).toFloat() / columns).coerceAtMost(1f)
                         val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
                         val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
-                        val i0 = ((loHz / maxF) * (bins - 1)).toInt().coerceIn(0, bins - 1)
-                        val i1 = ((hiHz / maxF) * (bins - 1)).toInt().coerceIn(i0, bins - 1)
-                        var bestDb = dbFloor
-                        for (b in i0..i1) {
-                            val v = result.spectrogramDb[base0 + b] +
-                                (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
-                            if (v > bestDb) bestDb = v
+                        val fPos0 = (loHz / maxF) * (bins - 1)
+                        val fPos1 = (hiHz / maxF) * (bins - 1)
+                        val bestDb = if (fPos1 - fPos0 <= 1.5f) {
+                            val midPos = ((fPos0 + fPos1) * 0.5f).coerceIn(0f, (bins - 1).coerceAtLeast(0).toFloat())
+                            val b0 = midPos.toInt().coerceIn(0, (bins - 1).coerceAtLeast(0))
+                            val b1 = (b0 + 1).coerceAtMost((bins - 1).coerceAtLeast(0))
+                            val bf = midPos - b0
+                            val v0 = result.spectrogramDb[base0 + b0] +
+                                (result.spectrogramDb[base1 + b0] - result.spectrogramDb[base0 + b0]) * liveLerpT
+                            val v1 = result.spectrogramDb[base0 + b1] +
+                                (result.spectrogramDb[base1 + b1] - result.spectrogramDb[base0 + b1]) * liveLerpT
+                            v0 + (v1 - v0) * bf
+                        } else {
+                            val i0 = fPos0.toInt().coerceIn(0, bins - 1)
+                            val i1 = fPos1.toInt().coerceIn(i0, bins - 1)
+                            var mDb = dbFloor
+                            for (b in i0..i1) {
+                                val v = result.spectrogramDb[base0 + b] +
+                                    (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
+                                if (v > mDb) mDb = v
+                            }
+                            mDb
                         }
                         val x = t * size.width
                         val lNorm = ((bestDb - dbFloor) / range).coerceIn(0f, 1f)
@@ -536,19 +568,34 @@ fun SpectrumRtaView(
             }
         }
 
-        // Log Frequency X-axis
-        Row(
+        // True log-positioned Frequency X-axis ticks aligned straight under gridlines!
+        androidx.compose.foundation.layout.BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 36.dp, top = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+                .height(16.dp)
+                .padding(start = 36.dp, top = 3.dp)
         ) {
-            listOf("20", "100", "500", "2k", "10k", String.format(Locale.US, "%.0fk", result.maxFreqHz / 1000f)).forEach { lbl ->
+            val maxF = result.maxFreqHz.coerceAtLeast(1000f)
+            val fMin = 20f.coerceAtMost(maxF * 0.5f)
+            val logRatio = ln((maxF / fMin).toDouble()).coerceAtLeast(1e-6)
+            val tickPairs = listOf(
+                20f to "20",
+                100f to "100",
+                500f to "500",
+                2000f to "2k",
+                10000f to "10k",
+                maxF to String.format(Locale.US, "%.0fk", maxF / 1000f)
+            )
+            val wDp = maxWidth
+            tickPairs.forEach { (freq, lbl) ->
+                val frac = (ln((freq.coerceIn(fMin, maxF) / fMin).toDouble()) / logRatio).toFloat().coerceIn(0f, 1f)
+                val xOff = (wDp * frac - 10.dp).coerceIn(0.dp, (wDp - 24.dp).coerceAtLeast(0.dp))
                 Text(
                     text = lbl,
                     color = QAudioColors.TextSecondary,
-                    fontSize = 9.5.sp,
-                    fontFamily = FontFamily.Monospace
+                    fontSize = 9.sp,
+                    fontFamily = FontFamily.Monospace,
+                    modifier = Modifier.padding(start = xOff)
                 )
             }
         }

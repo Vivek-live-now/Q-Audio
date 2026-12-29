@@ -1232,17 +1232,26 @@ class InspectViewModel : ViewModel() {
             .sortedWith(compareBy({ it.relativePath.lowercase() }, { it.displayName.lowercase() }))
     }
 
-    fun inspectWaveAt(context: Context, centerSec: Double, label: String, windowSamples: Int = 256) {
+    fun inspectWaveAt(
+        context: Context,
+        centerSec: Double,
+        label: String,
+        windowSamples: Int = 256,
+        silent: Boolean = false
+    ) {
         val uri = lastUri ?: return
         val appCtx = context.applicationContext
         val chMode = _settings.value.channelMode
+        if (silent && waveScopeJob?.isActive == true) return
         waveScopeJob?.cancel()
-        _waveScopeState.value = WaveScopeUiState.Loading(label, centerSec)
+        if (!silent) {
+            _waveScopeState.value = WaveScopeUiState.Loading(label, centerSec)
+        }
         waveScopeJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 val pfd = appCtx.contentResolver.openFileDescriptor(uri, "r")
                 if (pfd == null) {
-                    _waveScopeState.value = WaveScopeUiState.Error("Unable to open audio file.")
+                    if (!silent) _waveScopeState.value = WaveScopeUiState.Error("Unable to open audio file.")
                     return@launch
                 }
                 val win = pfd.use { d ->
@@ -1254,12 +1263,12 @@ class InspectViewModel : ViewModel() {
                     )
                 }
                 if (win.error.isNotEmpty() || win.rawSamples.isEmpty()) {
-                    _waveScopeState.value = WaveScopeUiState.Error(win.error.ifBlank { "No samples decoded." })
+                    if (!silent) _waveScopeState.value = WaveScopeUiState.Error(win.error.ifBlank { "No samples decoded." })
                 } else {
                     _waveScopeState.value = WaveScopeUiState.Ready(label, centerSec, win)
                 }
             } catch (t: Throwable) {
-                _waveScopeState.value = WaveScopeUiState.Error(t.message ?: "Wave extraction failed.")
+                if (!silent) _waveScopeState.value = WaveScopeUiState.Error(t.message ?: "Wave extraction failed.")
             }
         }
     }
