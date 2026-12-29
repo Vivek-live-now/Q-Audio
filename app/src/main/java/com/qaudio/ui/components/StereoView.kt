@@ -306,8 +306,7 @@ fun StereoView(
                 result = result,
                 playbackProgress = playbackProgress,
                 isLive = isLive,
-                onSeekFraction = onSeekFraction,
-                onFullscreen = if (!isFullScreen && onOpenFullScreenCard != null) ({ onOpenFullScreenCard("timeline") }) else null
+                onSeekFraction = onSeekFraction
             )
         }
 
@@ -484,13 +483,6 @@ fun StereoFullScreenOverlay(
                     isFullScreen = true,
                     showTune = showTune
                 )
-                "timeline" -> StereoTimelineCard(
-                    result = result,
-                    playbackProgress = playbackProgress,
-                    isLive = isLive,
-                    onSeekFraction = onSeekFraction,
-                    onFullscreen = null
-                )
             }
         }
     }
@@ -567,7 +559,7 @@ private fun VectorscopeCanvas(
             val segCount = minOf(vL.size - 1, vecFloats.size / 4)
             val vcx = vecSize * 0.5f
             val vcy = vecSize * 0.5f
-            val vr = vecSize * 0.44f
+            val vr = vecSize * 0.40f
             val maxEdge = vecSize - 2f
             val invSqrt2 = 0.70710677f
             var prevX = (vcx + ((vL[0] - vR[0]) * invSqrt2) * vr).coerceIn(2f, maxEdge)
@@ -601,7 +593,7 @@ private fun VectorscopeCanvas(
     ) {
         val cx = size.width * 0.5f
         val cy = size.height * 0.5f
-        val r = size.minDimension * 0.44f
+        val r = size.minDimension * 0.40f
 
         if (liveVecBitmap != null) {
             drawImage(
@@ -1549,8 +1541,7 @@ private fun StereoTimelineCard(
     result: NativeAnalysisResult,
     playbackProgress: Float,
     isLive: Boolean,
-    onSeekFraction: ((Float) -> Unit)?,
-    onFullscreen: (() -> Unit)? = null
+    onSeekFraction: ((Float) -> Unit)?
 ) {
     val dynTheme = LocalDynamicLabTheme.current
     val tl = result.stereoTimeline
@@ -1594,22 +1585,12 @@ private fun StereoTimelineCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = QAudioColors.TextPrimary
                 )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "10 Hz",
-                        style = MonoReadoutStyle,
-                        fontSize = 10.sp,
-                        color = QAudioColors.TextSecondary
-                    )
-                    if (onFullscreen != null) {
-                        IconButton(onClick = onFullscreen, modifier = Modifier.size(26.dp)) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen Stereo Timeline", tint = QAudioColors.TextSecondary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
+                Text(
+                    text = "10 Hz",
+                    style = MonoReadoutStyle,
+                    fontSize = 10.sp,
+                    color = QAudioColors.TextSecondary
+                )
             }
 
             // Trace 1: Phase Correlation (-1 .. +1) with red dip highlighting below 0

@@ -22,22 +22,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.FullscreenExit
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -114,7 +107,6 @@ fun LoudnessView(
         if (v > -50f) v else null
     } else null
     var selectedRefLufs by remember { mutableStateOf<Float?>(null) }
-    var fullScreenCard by remember { mutableStateOf<String?>(null) }
 
     val targetNorm = ((result.integratedLufs + 40f) / 40f).coerceIn(0f, 1f)
     val animNorm by animateFloatAsState(
@@ -299,8 +291,7 @@ fun LoudnessView(
                 playbackProgress = playbackProgress,
                 isLive = hasDynLive,
                 livePsrDb = livePsrDb,
-                onSeekFraction = onSeekFraction,
-                onFullscreen = if (!isFullScreen) ({ fullScreenCard = "psr" }) else null
+                onSeekFraction = onSeekFraction
             )
         }
 
@@ -309,8 +300,7 @@ fun LoudnessView(
                 result = result,
                 selectedRefLufs = selectedRefLufs,
                 onSelectRefLufs = { selectedRefLufs = it },
-                liveShortTermLufs = liveShortTermLufs,
-                onFullscreen = if (!isFullScreen) ({ fullScreenCard = "histogram" }) else null
+                liveShortTermLufs = liveShortTermLufs
             )
         }
 
@@ -452,7 +442,7 @@ fun LoudnessView(
                         "None"
                     }
                     LoudnessRow(
-                        label = "Flat-Top Events (≥ 3 flat)",
+                        label = "Flat-Top (≥ 3 smp)",
                         value = flatText,
                         valueColor = if (result.flatTopEvents > 0) QAudioColors.StatusDanger else QAudioColors.LabTeal,
                         glossaryKey = "flat_top"
@@ -542,57 +532,6 @@ fun LoudnessView(
             }
         }
     }
-
-    if (fullScreenCard != null) {
-        Dialog(
-            onDismissRequest = { fullScreenCard = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-        ) {
-            BackHandler { fullScreenCard = null }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF03050B))
-                    .safeDrawingPadding()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (fullScreenCard == "psr") "PSR Dynamics Timeline (3 s)" else "Loudness Distribution (Short-Term 3 s)",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.White
-                    )
-                    IconButton(onClick = { fullScreenCard = null }) {
-                        Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
-                    }
-                }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    when (fullScreenCard) {
-                        "psr" -> PsrTimelineCard(
-                            result = result,
-                            playbackProgress = playbackProgress,
-                            isLive = hasDynLive,
-                            livePsrDb = livePsrDb,
-                            onSeekFraction = onSeekFraction,
-                            chartHeightDp = 260
-                        )
-                        "histogram" -> LoudnessHistogramCard(
-                            result = result,
-                            selectedRefLufs = selectedRefLufs,
-                            onSelectRefLufs = { selectedRefLufs = it },
-                            liveShortTermLufs = liveShortTermLufs,
-                            chartHeightDp = 260
-                        )
-                    }
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -602,8 +541,7 @@ private fun PsrTimelineCard(
     isLive: Boolean,
     livePsrDb: Float?,
     onSeekFraction: ((Float) -> Unit)?,
-    chartHeightDp: Int = 86,
-    onFullscreen: (() -> Unit)? = null
+    chartHeightDp: Int = 86
 ) {
     val dynTheme = LocalDynamicLabTheme.current
     val tl = result.dynamicsTimeline
@@ -643,14 +581,7 @@ private fun PsrTimelineCard(
                     result.hasPsrStats && result.minPsrDb < 8f -> QAudioColors.StatusWarning
                     else -> QAudioColors.LabTeal
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(badgeText, style = MonoReadoutStyle, fontSize = 10.5.sp, color = badgeColor)
-                    if (onFullscreen != null) {
-                        IconButton(onClick = onFullscreen, modifier = Modifier.size(26.dp)) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen PSR", tint = QAudioColors.TextSecondary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
+                Text(badgeText, style = MonoReadoutStyle, fontSize = 10.5.sp, color = badgeColor)
             }
 
             val seekMod = if (onSeekFraction != null) {
@@ -744,8 +675,7 @@ private fun LoudnessHistogramCard(
     selectedRefLufs: Float?,
     onSelectRefLufs: (Float?) -> Unit,
     liveShortTermLufs: Float?,
-    chartHeightDp: Int = 82,
-    onFullscreen: (() -> Unit)? = null
+    chartHeightDp: Int = 82
 ) {
     val dynTheme = LocalDynamicLabTheme.current
     val bins = result.lufsHistogram
@@ -779,24 +709,17 @@ private fun LoudnessHistogramCard(
                     style = MaterialTheme.typography.labelMedium,
                     color = QAudioColors.TextPrimary
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val infoText = tappedBin?.let { b ->
-                        val lo = -45 + b
-                        val hi = lo + 1
-                        String.format(Locale.US, "%.1f%% [%d..%d]", bins.getOrElse(b) { 0f } * 100f, lo, hi)
-                    } ?: String.format(Locale.US, "I %.1f", result.integratedLufs)
-                    Text(
-                        text = infoText,
-                        style = MonoReadoutStyle,
-                        fontSize = 10.sp,
-                        color = if (tappedBin != null) Color.White else dynTheme.accent
-                    )
-                    if (onFullscreen != null) {
-                        IconButton(onClick = onFullscreen, modifier = Modifier.size(26.dp)) {
-                            Icon(Icons.Default.Fullscreen, contentDescription = "Fullscreen Histogram", tint = QAudioColors.TextSecondary, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
+                val infoText = tappedBin?.let { b ->
+                    val lo = -45 + b
+                    val hi = lo + 1
+                    String.format(Locale.US, "%.1f%% [%d..%d]", bins.getOrElse(b) { 0f } * 100f, lo, hi)
+                } ?: String.format(Locale.US, "I %.1f", result.integratedLufs)
+                Text(
+                    text = infoText,
+                    style = MonoReadoutStyle,
+                    fontSize = 10.sp,
+                    color = if (tappedBin != null) Color.White else dynTheme.accent
+                )
             }
 
             Canvas(
@@ -1053,9 +976,6 @@ private fun WaveScopeLauncherCard(
                                     )
                                 }
                             }
-                        }
-                        if (pair.size == 1) {
-                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }

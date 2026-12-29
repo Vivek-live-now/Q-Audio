@@ -327,11 +327,14 @@ fun SpectrumRtaView(
                     }
                 }
                 val liveKhz = ((bestBin.toFloat() / (bins - 1).coerceAtLeast(1)) * maxF) / 1000f
+                val liveFreqLbl = if (liveKhz >= 1f) String.format(Locale.US, "%.1fk", liveKhz) else String.format(Locale.US, "%.0fHz", liveKhz * 1000f)
                 Text(
-                    text = String.format(Locale.US, "LIVE %.2fkHz (%.0fdB)", liveKhz, bestDb),
+                    text = String.format(Locale.US, "LIVE %s %.0fdB", liveFreqLbl, bestDb),
                     style = MonoReadoutStyle,
-                    fontSize = 10.sp,
-                    color = Color.White
+                    fontSize = 9.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false
                 )
             } else {
                 Text(
