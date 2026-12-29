@@ -456,25 +456,40 @@ private fun VectorscopeCanvas(
             )
         }
 
-        // TRUE REAL-TIME consecutive PCM Lissajous with slight neon yellow glow!
+        // TRUE REAL-TIME consecutive PCM Lissajous via raw GPU lines (zero Skia path tessellation!)
         if (liveSnapshot != null && liveSnapshot.vectorL.size >= 4) {
             val vL = liveSnapshot.vectorL
             val vR = liveSnapshot.vectorR
             val n = vL.size
             val invSqrt2 = 0.70710677f
-            ribbonPath.reset()
-            for (i in 0 until n) {
-                val mid = (vL[i] + vR[i]) * invSqrt2
-                val side = (vL[i] - vR[i]) * invSqrt2
-                val x = cx + side * r
-                val y = cy - mid * r
-                if (i == 0) ribbonPath.moveTo(x, y) else ribbonPath.lineTo(x, y)
+            val linePts = ArrayList<Offset>((n - 1) * 2)
+            var prevX = cx + ((vL[0] - vR[0]) * invSqrt2) * r
+            var prevY = cy - ((vL[0] + vR[0]) * invSqrt2) * r
+            for (i in 1 until n) {
+                val curX = cx + ((vL[i] - vR[i]) * invSqrt2) * r
+                val curY = cy - ((vL[i] + vR[i]) * invSqrt2) * r
+                linePts.add(Offset(prevX, prevY))
+                linePts.add(Offset(curX, curY))
+                prevX = curX
+                prevY = curY
             }
             val neonYellow = Color(0xFFFFEA38)
             val neonCore = Color(0xFFFFFBE0)
-            // Hardware-fast Bevel/Butt joins (6x faster than StrokeJoin.Round in Skia -> locked 90-120 FPS!)
-            drawPath(ribbonPath, color = neonYellow.copy(alpha = 0.24f), style = Stroke(width = 9.5f, cap = StrokeCap.Butt, join = StrokeJoin.Bevel))
-            drawPath(ribbonPath, color = neonCore.copy(alpha = 0.94f), style = Stroke(width = 2.0f, cap = StrokeCap.Butt, join = StrokeJoin.Bevel))
+            // Direct GL_LINES batching: locked high FPS even in huge 1440p fullscreen dialogs!
+            drawPoints(
+                points = linePts,
+                pointMode = PointMode.Lines,
+                color = neonYellow.copy(alpha = 0.24f),
+                strokeWidth = 7.0f,
+                cap = StrokeCap.Butt
+            )
+            drawPoints(
+                points = linePts,
+                pointMode = PointMode.Lines,
+                color = neonCore.copy(alpha = 0.94f),
+                strokeWidth = 2.0f,
+                cap = StrokeCap.Butt
+            )
         } else if (isLive && activeEnd >= activeStart && cachedUnitDots.size >= 2) {
             val shortStart = (activeEnd - 20).coerceAtLeast(activeStart)
             val neonYellow = Color(0xFFFFEA38)
@@ -586,8 +601,9 @@ private fun StereoNebulaCard(
             }
 
             // TRUE TWO-LAYER FLUX:: NEBULA PIPELINE (exact match to Stereo.png!):
-            //   Layer 1 (Trail Buffer): 320x480 offscreen Bitmap dimmed progressively + soft SCREEN circles
-            //   Layer 2 (Foreground Stars): Crisp unblurred 2-3px saturated dots + smooth sub-bass curve!
+            //   Layer 1 (Smoky Mist Trail): ALPHA_8 Gaussian radial sprite (NO hard bubble discs!)
+            //                               stamped onto a 320x480 SCREEN-blended fading trail buffer
+            //   Layer 2 (Foreground Stars): Crisp unblurred 2-3px saturated dots + sub-bass ribbon!
             val offW = 320
             val offH = 480
             val offBmp = remember {
@@ -596,15 +612,36 @@ private fun StereoNebulaCard(
                 }
             }
             val offCanvas = remember { android.graphics.Canvas(offBmp) }
+            // Pre-rendered 48x48 Gaussian smoke puff sprite (ALPHA_8 -> tinted with ANY rainbow color in 1 draw!)
+            val glowSprite = remember {
+                val sz = 48
+                val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ALPHA_8)
+                val c = android.graphics.Canvas(bmp)
+                val half = sz * 0.5f
+                val grad = android.graphics.RadialGradient(
+                    half, half, half,
+                    intArrayOf(
+                        android.graphics.Color.argb(255, 255, 255, 255),
+                        android.graphics.Color.argb(120, 255, 255, 255),
+                        android.graphics.Color.argb(28, 255, 255, 255),
+                        android.graphics.Color.argb(0, 255, 255, 255)
+                    ),
+                    floatArrayOf(0f, 0.30f, 0.65f, 1f),
+                    android.graphics.Shader.TileMode.CLAMP
+                )
+                val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = grad }
+                c.drawCircle(half, half, half, p)
+                bmp
+            }
+            val spriteDst = remember { android.graphics.RectF() }
             val fadePaint = remember {
                 android.graphics.Paint().apply {
-                    color = android.graphics.Color.argb(30, 5, 9, 20)
+                    color = android.graphics.Color.argb(26, 5, 9, 20)
                     style = android.graphics.Paint.Style.FILL
                 }
             }
             val trailDotPaint = remember {
-                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-                    style = android.graphics.Paint.Style.FILL
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
                     xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
                 }
             }
@@ -619,20 +656,21 @@ private fun StereoNebulaCard(
                     val fMinD = 20.0
                     val logSpanD = ln(nyq / fMinD).coerceAtLeast(1e-6)
 
+                    // +3.4 dB/oct pink tilt lights up violet/magenta 5 K -> 20 K just like Stereo.png!
                     var maxTilt = 1e-7
                     for (k in 1..halfBins) {
                         val freq = (k.toDouble() / halfBins) * nyq
                         if (freq < fMinD) continue
                         val oct = kotlin.math.log2(freq / fMinD)
-                        val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((2.4 * oct) / 20.0)
+                        val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((3.4 * oct) / 20.0)
                         if (tVal > maxTilt) maxTilt = tVal
                     }
-                    val floorDb = -36.0
-                    fun stampTrail(freq: Double, ampL: Float, ampR: Float, radScale: Float) {
+                    val floorDb = -40.0
+                    fun stampMist(freq: Double, ampL: Float, ampR: Float, radScale: Float) {
                         val sum = (ampL + ampR).toDouble()
                         if (sum <= 1e-7 || freq < fMinD || freq > nyq) return
                         val oct = kotlin.math.log2(freq / fMinD)
-                        val tVal = sum * (10.0).pow((2.4 * oct) / 20.0)
+                        val tVal = sum * (10.0).pow((3.4 * oct) / 20.0)
                         val relDb = 20.0 * kotlin.math.log10((tVal / maxTilt).coerceAtLeast(1e-9))
                         val energy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
                         if (energy <= 0.10f) return
@@ -642,30 +680,31 @@ private fun StereoNebulaCard(
                         val y = (1f - fNorm) * offH
 
                         val rgb = nebulaMiraHueRich(fNorm)
-                        // Soft low-alpha glow builds smoky cloud organically with NO white clipping!
-                        val alpha = ((0.06f + energy * 0.15f) * 255f).toInt().coerceIn(8, 56)
+                        // True Gaussian soft mist puff (ZERO hard bubble rings, ZERO whiteout!)
+                        val alpha = ((0.06f + energy * 0.18f) * 255f).toInt().coerceIn(10, 62)
                         trailDotPaint.color = android.graphics.Color.argb(
                             alpha,
                             android.graphics.Color.red(rgb),
                             android.graphics.Color.green(rgb),
                             android.graphics.Color.blue(rgb)
                         )
-                        val rad = (4.5f + energy * 10.5f) * radScale
-                        offCanvas.drawCircle(x, y, rad, trailDotPaint)
+                        val rad = (10f + energy * 24f) * radScale
+                        spriteDst.set(x - rad, y - rad * 0.65f, x + rad, y + rad * 0.65f)
+                        offCanvas.drawBitmap(glowSprite, null, spriteDst, trailDotPaint)
                     }
 
-                    val interpEnd = minOf(20, halfBins - 1)
+                    val interpEnd = minOf(22, halfBins - 1)
                     for (k in 1..interpEnd) {
                         val f0 = (k.toDouble() / halfBins) * nyq
                         val f1 = ((k + 1).toDouble() / halfBins) * nyq
                         val steps = if (k < 6) 5 else 2
                         for (s in 0 until steps) {
                             val t = s.toFloat() / steps
-                            stampTrail(f0 + (f1 - f0) * t, aL[k] + (aL[k + 1] - aL[k]) * t, aR[k] + (aR[k + 1] - aR[k]) * t, 1.35f)
+                            stampMist(f0 + (f1 - f0) * t, aL[k] + (aL[k + 1] - aL[k]) * t, aR[k] + (aR[k + 1] - aR[k]) * t, 1.15f)
                         }
                     }
                     for (k in (interpEnd + 1)..halfBins step 2) {
-                        stampTrail((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 0.90f)
+                        stampMist((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 0.90f)
                     }
                     offBmp.asImageBitmap()
                 }
@@ -804,32 +843,32 @@ private fun StereoNebulaCard(
                             val freq = (k.toDouble() / halfBins) * nyq
                             if (freq < fMinD) continue
                             val oct = kotlin.math.log2(freq / fMinD)
-                            val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((2.4 * oct) / 20.0)
+                            val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((3.4 * oct) / 20.0)
                             if (tVal > maxTilt) maxTilt = tVal
                         }
-                        val floorDb = -34.0
+                        val floorDb = -40.0
                         fun drawStar(freq: Double, ampL: Float, ampR: Float, radiusPx: Float) {
                             val sum = (ampL + ampR).toDouble()
                             if (sum <= 1e-7 || freq < fMinD || freq > nyq) return
                             val oct = kotlin.math.log2(freq / fMinD)
-                            val tVal = sum * (10.0).pow((2.4 * oct) / 20.0)
+                            val tVal = sum * (10.0).pow((3.4 * oct) / 20.0)
                             val relDb = 20.0 * kotlin.math.log10((tVal / maxTilt).coerceAtLeast(1e-9))
                             val energy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
-                            if (energy <= 0.12f) return
+                            if (energy <= 0.14f) return
                             val pan = ((ampR - ampL) / sum.toFloat()).coerceIn(-1f, 1f)
                             val x = ((pan + 1f) * 0.5f) * size.width
                             val fNorm = (ln(freq / fMinD) / logSpanD).toFloat().coerceIn(0f, 1f)
                             val y = (1f - fNorm) * size.height
-                            val col = Color(nebulaMiraHueRich(fNorm)).copy(alpha = (0.35f + energy * 0.65f).coerceIn(0f, 1f))
-                            drawCircle(color = col, radius = radiusPx * (0.75f + energy * 0.65f), center = Offset(x, y))
+                            val col = Color(nebulaMiraHueRich(fNorm)).copy(alpha = (0.45f + energy * 0.55f).coerceIn(0f, 1f))
+                            drawCircle(color = col, radius = radiusPx * (0.75f + energy * 0.60f), center = Offset(x, y))
                         }
 
-                        // Smooth dotted ribbon in sub-bass (20..250 Hz) — exact Stereo.png snake curve!
-                        val interpEnd = minOf(22, halfBins - 1)
+                        // Smooth dotted ribbon in sub-bass & low-mids (20..500 Hz) — exact Stereo.png snake curve!
+                        val interpEnd = minOf(32, halfBins - 1)
                         for (k in 1..interpEnd) {
                             val f0 = (k.toDouble() / halfBins) * nyq
                             val f1 = ((k + 1).toDouble() / halfBins) * nyq
-                            val steps = if (k < 6) 10 else if (k < 12) 6 else 4
+                            val steps = if (k < 6) 10 else if (k < 14) 6 else 4
                             for (s in 0 until steps) {
                                 val t = s.toFloat() / steps
                                 drawStar(
@@ -840,9 +879,9 @@ private fun StereoNebulaCard(
                                 )
                             }
                         }
-                        // Crisp individual 2-3px glowing stars across the entire mid & high spectrum!
+                        // Crisp individual 2.8-4.2px glowing stars across the entire mid, cyan & magenta spectrum!
                         for (k in (interpEnd + 1)..halfBins) {
-                            drawStar((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 2.9f)
+                            drawStar((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 3.1f)
                         }
                     }
                 }
