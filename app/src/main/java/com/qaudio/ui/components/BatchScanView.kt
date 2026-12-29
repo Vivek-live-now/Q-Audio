@@ -1312,8 +1312,13 @@ private fun BatchTrackItemRow(
                                 .background(vColor.copy(alpha = 0.18f))
                                 .padding(horizontal = 7.dp, vertical = 2.dp)
                         ) {
+                            val badgeText = if (item.verdict == ForensicVerdict.LOSSY_TRANSCODE && isLossyCodecHint(item)) {
+                                "LOSSY"
+                            } else {
+                                item.verdict.label
+                            }
                             Text(
-                                text = item.verdict.label,
+                                text = badgeText,
                                 color = vColor,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold,

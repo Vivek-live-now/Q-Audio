@@ -10,6 +10,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -85,6 +87,7 @@ import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NullTestDialog(
     state: NullTestUiState,
@@ -295,8 +298,20 @@ fun NullTestDialog(
                     } else {
                         r.verdict.label
                     }
+                    val hasUpsampledOrPadded = state.resultA?.let { a ->
+                        state.resultB?.let { b ->
+                            a.verdict == ForensicVerdict.UPSAMPLED_CD ||
+                                b.verdict == ForensicVerdict.UPSAMPLED_CD ||
+                                a.verdict == ForensicVerdict.FAKE_24BIT ||
+                                b.verdict == ForensicVerdict.FAKE_24BIT
+                        }
+                    } ?: false
                     val verdictExplanation = if (r.verdict == NullTestVerdict.LOSSY_ARTIFACTS && bothCleanLossless) {
-                        "Both sources are verified lossless; residual comes from sample-rate filtering, limiting, or subtle mastering differences."
+                        if (hasUpsampledOrPadded) {
+                            "Both files use lossless containers, though one is upsampled or padded; residual comes from upsampling/SRC filtering, limiting, or subtle mastering differences."
+                        } else {
+                            "Both sources are verified lossless; residual comes from sample-rate filtering, limiting, or subtle mastering differences."
+                        }
                     } else {
                         r.explanation
                     }
@@ -562,13 +577,11 @@ fun NullTestDialog(
                                         }
                                     }
 
-                                    // Gain / Live Alignment Toggles / Loop Controls
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState()),
+                                    // Gain / Live Alignment Toggles / Loop Controls (wrapped cleanly with zero right-edge clipping!)
+                                    FlowRow(
+                                        modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         if (diffListenMode == NullListenMode.DIFF) {
                                             listOf(0f, 20f, 40f).forEach { db ->
