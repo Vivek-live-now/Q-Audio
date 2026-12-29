@@ -510,7 +510,7 @@ fun LoudnessView(
                     color = dynTheme.accent
                 )
                 LoudnessRow(
-                    label = if (result.channels >= 2) "Ch 1 (Left)" else "Channel 1",
+                    label = if (result.channels >= 2) "Ch 1 (L)" else "Channel 1",
                     value = formatChannelStat(
                         result.ch1PeakDbfs,
                         result.ch1RmsDbfs,
@@ -520,7 +520,7 @@ fun LoudnessView(
                 )
                 if (result.channels >= 2) {
                     LoudnessRow(
-                        label = "Ch 2 (Right)",
+                        label = "Ch 2 (R)",
                         value = formatChannelStat(
                             result.ch2PeakDbfs,
                             result.ch2RmsDbfs,
@@ -986,7 +986,8 @@ private fun WaveScopeLauncherCard(
 
 private fun formatChannelStat(peak: Float, rms: Float, dr: Int, clips: Int): String = buildString {
     val cleanPeak = if (kotlin.math.abs(peak) < 0.05f) 0f else peak
-    append(String.format(Locale.US, "P %.1f / R %.1f / DR%d", cleanPeak, rms, dr))
+    val crest = (peak - rms).coerceAtLeast(0f)
+    append(String.format(Locale.US, "P %.1f / R %.1f / C %.1f / DR%d", cleanPeak, rms, crest, dr))
     if (clips > 0) {
         append(" / ")
         if (clips >= 1000) {

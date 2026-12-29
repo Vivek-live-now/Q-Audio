@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
@@ -390,100 +391,117 @@ fun StereoFullScreenOverlay(
         if (sumSide > 1e-8 && sumMid > 1e-8) liveMsDb = (10.0 * log10(sumMid / sumSide)).toFloat()
     }
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF03050B))
-            .safeDrawingPadding()
-            .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+            .background(Brush.verticalGradient(listOf(dynTheme.backdropTop, dynTheme.backdropBottom)))
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            val title = when (cardType) {
-                "vectorscope" -> "Vectorscope • Live Lissajous"
-                "nebula" -> "Nebula • Spatial Spectrogram"
-                else -> "Correlation & Width Timeline"
-            }
-            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                if (cardType == "nebula" || cardType == "vectorscope") {
-                    IconButton(onClick = { showTune = !showTune }) {
-                        Icon(
-                            Icons.Default.Tune,
-                            contentDescription = "Tune Scope",
-                            tint = if (showTune) dynTheme.accent else Color.White.copy(alpha = 0.85f)
-                        )
-                    }
-                }
-                IconButton(onClick = onDismiss) {
-                    Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
-                }
-            }
+        if (dynTheme.blurredBackdrop != null) {
+            Image(
+                bitmap = dynTheme.blurredBackdrop,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                alpha = 0.22f,
+                modifier = Modifier.fillMaxSize()
+            )
         }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            when (cardType) {
-                "vectorscope" -> {
-                    Column(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        VectorscopeCanvas(
-                            pts = pts,
-                            totalPts = totalPts,
-                            liveSnapshot = if (hasLivePcm) liveSnapshot else null,
-                            isLive = isLive,
-                            activeStart = activeStart,
-                            activeEnd = activeEnd,
-                            accent = dynTheme.accent,
-                            fadeAlpha = vecFadeAlpha,
-                            modifier = Modifier
-                                .weight(1f)
-                                .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                        )
-                        if (showTune) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .background(Color.White.copy(alpha = 0.06f))
-                                    .padding(horizontal = 12.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("Smooth", fontSize = 10.sp, color = QAudioColors.TextSecondary)
-                                Slider(
-                                    value = vecFadeAlpha,
-                                    onValueChange = { vecFadeAlpha = it },
-                                    valueRange = 14f..72f,
-                                    modifier = Modifier.weight(1f),
-                                    colors = SliderDefaults.colors(
-                                        thumbColor = Color(0xFFFFE041),
-                                        activeTrackColor = Color(0xFFFFE041)
-                                    )
-                                )
-                                Text("Snappy", fontSize = 10.sp, color = QAudioColors.TextSecondary)
-                            }
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .safeDrawingPadding()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val title = when (cardType) {
+                    "vectorscope" -> "Vectorscope • Live Lissajous"
+                    else -> "Nebula • Spatial Spectrogram"
+                }
+                Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (cardType == "nebula" || cardType == "vectorscope") {
+                        IconButton(onClick = { showTune = !showTune }) {
+                            Icon(
+                                Icons.Default.Tune,
+                                contentDescription = "Tune Scope",
+                                tint = if (showTune) dynTheme.accent else Color.White.copy(alpha = 0.85f)
+                            )
                         }
-                        Text(
-                            text = String.format(Locale.US, "%sCorr %+.3f  •  M/S %+.1f dB", if (isLive) "LIVE " else "", liveCorr, liveMsDb),
-                            style = MonoReadoutStyle,
-                            color = if (liveCorr < 0f) QAudioColors.StatusDanger else Color(0xFFFFEE58)
-                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
                     }
                 }
-                "nebula" -> StereoNebulaCard(
-                    result = result,
-                    playbackProgress = playbackProgress,
-                    isLive = isLive,
-                    liveSnapshot = if (hasLivePcm) liveSnapshot else null,
-                    isFullScreen = true,
-                    showTune = showTune
-                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when (cardType) {
+                    "vectorscope" -> {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            VectorscopeCanvas(
+                                pts = pts,
+                                totalPts = totalPts,
+                                liveSnapshot = if (hasLivePcm) liveSnapshot else null,
+                                isLive = isLive,
+                                activeStart = activeStart,
+                                activeEnd = activeEnd,
+                                accent = dynTheme.accent,
+                                fadeAlpha = vecFadeAlpha,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                            )
+                            if (showTune) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color.White.copy(alpha = 0.06f))
+                                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text("Smooth", fontSize = 10.sp, color = QAudioColors.TextSecondary)
+                                    Slider(
+                                        value = vecFadeAlpha,
+                                        onValueChange = { vecFadeAlpha = it },
+                                        valueRange = 14f..72f,
+                                        modifier = Modifier.weight(1f),
+                                        colors = SliderDefaults.colors(
+                                            thumbColor = Color(0xFFFFE041),
+                                            activeTrackColor = Color(0xFFFFE041)
+                                        )
+                                    )
+                                    Text("Snappy", fontSize = 10.sp, color = QAudioColors.TextSecondary)
+                                }
+                            }
+                            Text(
+                                text = String.format(Locale.US, "%sCorr %+.3f  •  M/S %+.1f dB", if (isLive) "LIVE " else "", liveCorr, liveMsDb),
+                                style = MonoReadoutStyle,
+                                color = when {
+                                    liveCorr < 0f -> QAudioColors.StatusDanger
+                                    isLive -> Color(0xFFFFEE58)
+                                    else -> dynTheme.accent
+                                }
+                            )
+                        }
+                    }
+                    "nebula" -> StereoNebulaCard(
+                        result = result,
+                        playbackProgress = playbackProgress,
+                        isLive = isLive,
+                        liveSnapshot = if (hasLivePcm) liveSnapshot else null,
+                        isFullScreen = true,
+                        showTune = showTune
+                    )
+                }
             }
         }
     }
@@ -546,7 +564,7 @@ private fun VectorscopeCanvas(
     }
     val reticleLabelPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(148, 220, 228, 240)
+            color = android.graphics.Color.argb(196, 224, 232, 244)
             textSize = 24f
             textAlign = android.graphics.Paint.Align.CENTER
         }
@@ -615,7 +633,7 @@ private fun VectorscopeCanvas(
         val lblNc = drawContext.canvas.nativeCanvas
         reticleLabelPaint.textSize = (size.minDimension * 0.028f).coerceIn(18f, 30f)
         reticleLabelPaint.textAlign = android.graphics.Paint.Align.CENTER
-        lblNc.drawText("MONO", cx, (cy - r - 8f).coerceAtLeast(reticleLabelPaint.textSize), reticleLabelPaint)
+        lblNc.drawText("MONO", cx, (cy - r - 10f).coerceAtLeast(reticleLabelPaint.textSize), reticleLabelPaint)
         reticleLabelPaint.textAlign = android.graphics.Paint.Align.LEFT
         lblNc.drawText("+S", (cx - r).coerceAtLeast(4f), cy - 8f, reticleLabelPaint)
         reticleLabelPaint.textAlign = android.graphics.Paint.Align.RIGHT
@@ -1274,7 +1292,8 @@ private fun StereoNebulaCard(
                         2 -> "Phase"
                         else -> "Freq"
                     }
-                    Text("Focus ±${focusDb.toInt()} dB • $modeLbl • Tap to inspect", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                    val hint = if (isFullScreen) "Drag/tap to inspect" else "Tap to inspect"
+                    Text("Focus ±${focusDb.toInt()} dB • $modeLbl • $hint", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
                 }
                 Text("Hard Right", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
             }
