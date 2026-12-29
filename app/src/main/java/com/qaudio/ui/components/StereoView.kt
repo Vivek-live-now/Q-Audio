@@ -319,7 +319,11 @@ fun StereoView(
         if (result.nebulaFreqBins > 0 && result.nebulaPanBins > 0 &&
             result.nebulaGrid.size >= result.nebulaFreqBins * result.nebulaPanBins
         ) {
-            StereoNebulaCard(result = result)
+            StereoNebulaCard(
+                result = result,
+                playbackProgress = playbackProgress,
+                isLive = isLive
+            )
         }
 
         if (result.stereoTimeline.size >= 4) {
@@ -355,17 +359,23 @@ fun StereoView(
 }
 
 @Composable
-private fun StereoNebulaCard(result: NativeAnalysisResult) {
+private fun StereoNebulaCard(
+    result: NativeAnalysisResult,
+    playbackProgress: Float,
+    isLive: Boolean
+) {
     val dynTheme = LocalDynamicLabTheme.current
     val fBins = result.nebulaFreqBins
     val pBins = result.nebulaPanBins
     val grid = result.nebulaGrid
+    val hasLiveSparks = isLive && result.nebulaLiveSlices > 0 && result.nebulaLiveRows > 0 &&
+        result.nebulaLiveFrames.size >= result.nebulaLiveSlices * result.nebulaLiveRows * 2
 
     val nebulaBitmap = remember(grid, fBins, pBins) {
         val pixels = IntArray(fBins * pBins)
         val denomF = (fBins - 1).coerceAtLeast(1).toFloat()
         for (row in 0 until fBins) {
-            // Flip vertically so sub-bass crimson sits at bottom, airy cyan/violet at top
+            // Flip vertically so crimson sub-bass sits at bottom, airy cyan/violet at top
             val dstRow = (fBins - 1) - row
             val freqNorm = row.toFloat() / denomF
             for (col in 0 until pBins) {
@@ -392,6 +402,7 @@ private fun StereoNebulaCard(result: NativeAnalysisResult) {
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Row(
@@ -401,48 +412,109 @@ private fun StereoNebulaCard(result: NativeAnalysisResult) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Nebula • Spatial Spectrogram ?",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = QAudioColors.TextPrimary
+                    )
+                    if (hasLiveSparks) {
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(dynTheme.accent.copy(alpha = 0.2f))
+                                .padding(horizontal = 6.dp, vertical = 1.dp)
+                        ) {
+                            Text("LIVE", fontSize = 8.sp, fontWeight = FontWeight.Bold, color = dynTheme.accent)
+                        }
+                    }
+                }
                 Text(
-                    text = "Nebula • Spatial Spectrogram ?",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = QAudioColors.TextPrimary
-                )
-                Text(
-                    text = "4096-pt L/R STFT",
+                    text = "4096-pt L/R",
                     style = MonoReadoutStyle,
                     fontSize = 10.sp,
                     color = QAudioColors.TextSecondary
                 )
             }
 
-            // Tall portrait plume so tight crimson bass flares smoothly into cyan/violet highs
+            // Tall slim portrait plume (MiRA proportions!) so tight bass flares naturally into highs
             Box(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .height(320.dp)
+                    .fillMaxWidth(0.84f)
+                    .height(380.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(Color(0xFF040710))
+                    .background(Color(0xFF03050B))
             ) {
                 Image(
                     bitmap = nebulaBitmap,
                     contentDescription = "Stereo Nebula Spatial Spectrogram",
                     contentScale = ContentScale.FillBounds,
                     filterQuality = FilterQuality.High,
+                    alpha = if (hasLiveSparks) 0.28f else 1f,
                     modifier = Modifier.fillMaxSize()
                 )
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width * 0.5f
-                    // Subtle center & quarter pan guides
-                    drawLine(Color.White.copy(alpha = 0.20f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
-                    drawLine(Color.White.copy(alpha = 0.07f), Offset(size.width * 0.25f, 0f), Offset(size.width * 0.25f, size.height), strokeWidth = 1f)
-                    drawLine(Color.White.copy(alpha = 0.07f), Offset(size.width * 0.75f, 0f), Offset(size.width * 0.75f, size.height), strokeWidth = 1f)
+                    // Subtle center & quarter pan hairlines
+                    drawLine(Color.White.copy(alpha = 0.16f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
+                    drawLine(Color.White.copy(alpha = 0.06f), Offset(size.width * 0.25f, 0f), Offset(size.width * 0.25f, size.height), strokeWidth = 1f)
+                    drawLine(Color.White.copy(alpha = 0.06f), Offset(size.width * 0.75f, 0f), Offset(size.width * 0.75f, size.height), strokeWidth = 1f)
                     // Subtle log-spaced horizontal frequency hairlines
                     tickFreqs.forEach { f ->
                         val fracFromBottom = (ln(f / fMin) / logSpan).toFloat().coerceIn(0f, 1f)
                         val y = size.height * (1f - fracFromBottom)
-                        drawLine(Color.White.copy(alpha = 0.10f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                        drawLine(Color.White.copy(alpha = 0.09f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                    }
+
+                    // Live-reactive MiRA sparks (current + 3 trailing slices with smooth decay)
+                    if (hasLiveSparks) {
+                        val slices = result.nebulaLiveSlices
+                        val rows = result.nebulaLiveRows
+                        val frames = result.nebulaLiveFrames
+                        val stride = rows * 2
+                        val curIdx = (playbackProgress.coerceIn(0f, 1f) * (slices - 1)).roundToInt().coerceIn(0, slices - 1)
+                        val trails = 4
+                        for (age in (trails - 1) downTo 0) {
+                            val sIdx = (curIdx - age).coerceAtLeast(0)
+                            val decay = when (age) {
+                                0 -> 1.0f
+                                1 -> 0.62f
+                                2 -> 0.34f
+                                else -> 0.16f
+                            }
+                            val base = sIdx * stride
+                            for (r in 0 until rows) {
+                                val panByte = frames[base + r * 2].toInt() and 0xFF
+                                val magByte = frames[base + r * 2 + 1].toInt() and 0xFF
+                                if (panByte >= 255 || magByte <= 12) continue
+                                val panNorm = (panByte / 254f).coerceIn(0f, 1f)
+                                val mag = (magByte / 255f).coerceIn(0f, 1f) * decay
+                                val freqNorm = r.toFloat() / (rows - 1).coerceAtLeast(1)
+                                val x = panNorm * size.width
+                                val y = size.height * (1f - freqNorm)
+                                val sparkColor = Color(nebulaMiraColorArgb(freqNorm, mag.coerceAtLeast(0.18f)))
+                                val spread = (6f + mag * 26f) * (if (age == 0) 1.0f else 0.78f)
+                                drawLine(
+                                    color = sparkColor.copy(alpha = (mag * 0.55f).coerceIn(0f, 0.85f)),
+                                    start = Offset((x - spread).coerceAtLeast(0f), y),
+                                    end = Offset((x + spread).coerceAtMost(size.width), y),
+                                    strokeWidth = 2.6f + mag * 2.2f,
+                                    cap = StrokeCap.Round
+                                )
+                                if (age <= 1) {
+                                    drawCircle(
+                                        color = Color.White.copy(alpha = (mag * 0.85f).coerceIn(0f, 0.95f)),
+                                        radius = 1.8f + mag * 2.8f,
+                                        center = Offset(x, y)
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-                // Subtle top L / Center / R overlay
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -451,10 +523,9 @@ private fun StereoNebulaCard(result: NativeAnalysisResult) {
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Text("Left", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.52f))
-                    Text("Center", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.68f))
+                    Text("Center", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.70f))
                     Text("Right", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.52f))
                 }
-                // Exact log-positioned frequency labels along left edge
                 androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val hDp = maxHeight
                     tickFreqs.forEach { f ->
@@ -464,7 +535,7 @@ private fun StereoNebulaCard(result: NativeAnalysisResult) {
                         Text(
                             text = lbl,
                             fontSize = 8.sp,
-                            color = Color.White.copy(alpha = 0.56f),
+                            color = Color.White.copy(alpha = 0.54f),
                             modifier = Modifier.padding(start = 6.dp, top = yOffset.coerceAtLeast(14.dp))
                         )
                     }
@@ -486,56 +557,57 @@ private fun StereoNebulaCard(result: NativeAnalysisResult) {
 }
 
 /**
- * FLUX MiRA-inspired spatial spectrogram coloring:
- *   Hue maps to log frequency (Red bass -> Orange -> Yellow-Green -> Cyan -> Violet highs)
- *   Luminance maps to normalized STFT power density, blooming toward white-hot cores.
+ * Crisp FLUX MiRA-inspired spatial spectrogram coloring:
+ *   Pure obsidian black background (#03050B) with zero fog haze;
+ *   Hue maps to log frequency (Crimson bass -> Amber -> Emerald -> Cyan -> Violet highs);
+ *   Steep luminance ramp blooms only active energy cores toward bright white.
  */
 private fun nebulaMiraColorArgb(freqNorm: Float, intensity: Float): Int {
-    val bgR = 4f
-    val bgG = 7f
-    val bgB = 16f
-    if (intensity <= 0.008f) return android.graphics.Color.rgb(bgR.toInt(), bgG.toInt(), bgB.toInt())
+    val bgR = 3f
+    val bgG = 5f
+    val bgB = 11f
+    if (intensity <= 0.015f) return android.graphics.Color.rgb(bgR.toInt(), bgG.toInt(), bgB.toInt())
 
     val f = freqNorm.coerceIn(0f, 1f)
     val baseR: Float
     val baseG: Float
     val baseB: Float
     when {
-        f < 0.22f -> { // Sub/Bass: rich crimson red -> scarlet
+        f < 0.22f -> {
             val k = f / 0.22f
-            baseR = 225f + 30f * k
-            baseG = 14f + 50f * k
-            baseB = 22f - 12f * k
+            baseR = 235f + 20f * k
+            baseG = 10f + 46f * k
+            baseB = 18f - 10f * k
         }
-        f < 0.38f -> { // Low-mid: orange -> golden amber
+        f < 0.38f -> {
             val k = (f - 0.22f) / 0.16f
             baseR = 255f
-            baseG = 64f + 152f * k
-            baseB = 10f + 12f * k
+            baseG = 56f + 162f * k
+            baseB = 8f + 12f * k
         }
-        f < 0.56f -> { // Mid: yellow -> vivid emerald green
+        f < 0.56f -> {
             val k = (f - 0.38f) / 0.18f
-            baseR = 255f - 210f * k
-            baseG = 216f + 24f * k
-            baseB = 22f + 78f * k
+            baseR = 255f - 215f * k
+            baseG = 218f + 22f * k
+            baseB = 20f + 85f * k
         }
-        f < 0.76f -> { // Upper-mid: emerald -> electric cyan
+        f < 0.76f -> {
             val k = (f - 0.56f) / 0.20f
-            baseR = 45f - 10f * k
-            baseG = 240f - 25f * k
-            baseB = 100f + 155f * k
+            baseR = 40f - 15f * k
+            baseG = 240f - 18f * k
+            baseB = 105f + 150f * k
         }
-        else -> { // Highs/Air: ice cyan -> blue-violet
+        else -> {
             val k = (f - 0.76f) / 0.24f
-            baseR = 35f + 120f * k
-            baseG = 215f - 95f * k
+            baseR = 25f + 135f * k
+            baseG = 222f - 102f * k
             baseB = 255f
         }
     }
 
     val v = intensity.coerceIn(0f, 1f)
-    val glow = v.toDouble().pow(1.12).toFloat()
-    val core = ((v - 0.68f) / 0.32f).coerceIn(0f, 1f).let { it * it * 0.72f }
+    val glow = v.toDouble().pow(1.95).toFloat()
+    val core = ((v - 0.72f) / 0.28f).coerceIn(0f, 1f).let { it * it * 0.78f }
 
     val r = (bgR + (baseR - bgR) * glow) * (1f - core) + 255f * core
     val g = (bgG + (baseG - bgG) * glow) * (1f - core) + 255f * core

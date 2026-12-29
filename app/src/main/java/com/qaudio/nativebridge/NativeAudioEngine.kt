@@ -79,7 +79,10 @@ class NativeAnalysisResult(
     val stereoTimeline: FloatArray = FloatArray(0),
     val nebulaFreqBins: Int = 0,
     val nebulaPanBins: Int = 0,
-    val nebulaGrid: FloatArray = FloatArray(0)
+    val nebulaGrid: FloatArray = FloatArray(0),
+    val nebulaLiveSlices: Int = 0,
+    val nebulaLiveRows: Int = 0,
+    val nebulaLiveFrames: ByteArray = ByteArray(0)
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)

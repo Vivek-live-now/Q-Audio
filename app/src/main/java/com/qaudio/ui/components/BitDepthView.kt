@@ -38,9 +38,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.exp
+import kotlin.math.ln
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -260,18 +265,22 @@ fun SpectrumRtaView(
             }
 
             val frac = scrubFraction
+            val maxF = result.maxFreqHz.coerceAtLeast(1000f)
+            val fMin = 20f.coerceAtMost(maxF * 0.5f)
+            val logRatio = ln((maxF / fMin).toDouble()).coerceAtLeast(1e-6)
             if (frac != null && result.peakSpectrumDb.isNotEmpty()) {
                 val peak = result.peakSpectrumDb
                 val mean = result.meanSpectrumDb
-                val idx = (frac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
-                val freqKhz = (result.maxFreqHz * frac) / 1000f
+                val freqHz = (fMin * exp(logRatio * frac.toDouble())).toFloat().coerceIn(0f, maxF)
+                val idx = ((freqHz / maxF) * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                val freqKhz = freqHz / 1000f
                 val pDb = peak[idx]
                 val mDb = mean.getOrElse(idx) { dbFloor }
                 Text(
-                    text = String.format(Locale.US, "%.1fkHz P:%.1f M:%.1f dB", freqKhz, pDb, mDb),
+                    text = String.format(Locale.US, "%.2fkHz P:%.1f M:%.1f dB", freqKhz, pDb, mDb),
                     style = MonoReadoutStyle,
                     fontSize = 10.sp,
-                    color = dynTheme.accent
+                    color = Color.White
                 )
             } else if (hasLiveRta) {
                 val bins = result.freqBins
@@ -287,9 +296,9 @@ fun SpectrumRtaView(
                         bestBin = b
                     }
                 }
-                val liveKhz = ((bestBin.toFloat() / (bins - 1).coerceAtLeast(1)) * result.maxFreqHz) / 1000f
+                val liveKhz = ((bestBin.toFloat() / (bins - 1).coerceAtLeast(1)) * maxF) / 1000f
                 Text(
-                    text = String.format(Locale.US, "LIVE Peak %.1fkHz (%.0fdB)", liveKhz, bestDb),
+                    text = String.format(Locale.US, "LIVE %.2fkHz (%.0fdB)", liveKhz, bestDb),
                     style = MonoReadoutStyle,
                     fontSize = 10.sp,
                     color = Color.White
@@ -354,99 +363,193 @@ fun SpectrumRtaView(
                 if (peak.isEmpty()) return@Canvas
 
                 val range = (0f - dbFloor).coerceAtLeast(10f)
-                val peakPath = Path()
-                val meanPath = Path()
+                val maxF = result.maxFreqHz.coerceAtLeast(1000f)
+                val fMin = 20f.coerceAtMost(maxF * 0.5f)
+                val logRatio = ln((maxF / fMin).toDouble()).coerceAtLeast(1e-6)
+                val columns = 240
 
-                // Gridlines
+                val rainbowColors = listOf(
+                    Color(0xFFE6192E), // sub-bass crimson
+                    Color(0xFFFF6D00), // bass orange
+                    Color(0xFFFFD600), // low-mid gold
+                    Color(0xFF28E67A), // mid emerald
+                    Color(0xFF1BD4FF), // upper-mid cyan
+                    Color(0xFF8C6EFF)  // air violet
+                )
+                val rainbowFill = Brush.horizontalGradient(
+                    colors = rainbowColors.map { it.copy(alpha = 0.72f) },
+                    startX = 0f,
+                    endX = size.width
+                )
+                val rainbowSoft = Brush.horizontalGradient(
+                    colors = rainbowColors.map { it.copy(alpha = 0.24f) },
+                    startX = 0f,
+                    endX = size.width
+                )
+                val rainbowStroke = Brush.horizontalGradient(
+                    colors = rainbowColors,
+                    startX = 0f,
+                    endX = size.width
+                )
+
+                // Dark midnight obsidian background + subtle gridlines
+                drawRect(color = Color(0xFF03050B), size = size)
                 for (i in 1 until 6) {
                     val y = size.height * (i / 6f)
                     drawLine(
-                        color = QAudioColors.GridLine.copy(alpha = 0.5f),
+                        color = Color.White.copy(alpha = 0.08f),
                         start = Offset(0f, y),
                         end = Offset(size.width, y),
                         strokeWidth = 1f
                     )
                 }
-
-                val step = (peak.size / 512).coerceAtLeast(1)
-                var first = true
-                for (i in peak.indices step step) {
-                    val x = (i.toFloat() / (peak.size - 1)) * size.width
-                    val pNorm = ((peak[i] - dbFloor) / range).coerceIn(0f, 1f)
-                    val mNorm = ((mean.getOrElse(i) { dbFloor } - dbFloor) / range).coerceIn(0f, 1f)
-                    val py = size.height * (1f - pNorm)
-                    val my = size.height * (1f - mNorm)
-                    if (first) {
-                        peakPath.moveTo(x, py)
-                        meanPath.moveTo(x, my)
-                        first = false
-                    } else {
-                        peakPath.lineTo(x, py)
-                        meanPath.lineTo(x, my)
+                listOf(50f, 100f, 200f, 500f, 1000f, 2000f, 5000f, 10000f, 20000f).forEach { f ->
+                    if (f > fMin && f < maxF) {
+                        val xf = (ln((f / fMin).toDouble()) / logRatio).toFloat() * size.width
+                        drawLine(
+                            color = Color.White.copy(alpha = 0.07f),
+                            start = Offset(xf, 0f),
+                            end = Offset(xf, size.height),
+                            strokeWidth = 1f
+                        )
                     }
                 }
 
-                drawPath(peakPath, color = dynTheme.accent, style = Stroke(width = 2.5f))
-                drawPath(meanPath, color = dynTheme.secondaryAccent.copy(alpha = 0.78f), style = Stroke(width = 2f))
+                // Sample log-spaced Peak & Mean envelopes (max-pool inside each log slice so spikes stay sharp!)
+                fun sampleDb(arr: FloatArray, loHz: Float, hiHz: Float): Float {
+                    val last = arr.lastIndex
+                    if (last <= 0) return dbFloor
+                    val i0 = ((loHz / maxF) * last).toInt().coerceIn(0, last)
+                    val i1 = ((hiHz / maxF) * last).toInt().coerceIn(i0, last)
+                    var best = dbFloor
+                    for (k in i0..i1) {
+                        if (arr[k] > best) best = arr[k]
+                    }
+                    return best
+                }
+
+                val peakLine = Path()
+                val peakFill = Path()
+                val meanLine = Path()
+                val meanFill = Path()
+                peakFill.moveTo(0f, size.height)
+                meanFill.moveTo(0f, size.height)
+
+                for (col in 0..columns) {
+                    val t = col.toFloat() / columns
+                    val tNext = ((col + 1).toFloat() / columns).coerceAtMost(1f)
+                    val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
+                    val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
+                    val x = t * size.width
+                    val pNorm = ((sampleDb(peak, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
+                    val mNorm = ((sampleDb(mean, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
+                    val py = size.height * (1f - pNorm)
+                    val my = size.height * (1f - mNorm)
+                    if (col == 0) {
+                        peakLine.moveTo(x, py)
+                        meanLine.moveTo(x, my)
+                    } else {
+                        peakLine.lineTo(x, py)
+                        meanLine.lineTo(x, my)
+                    }
+                    peakFill.lineTo(x, py)
+                    meanFill.lineTo(x, my)
+                }
+                peakFill.lineTo(size.width, size.height)
+                peakFill.close()
+                meanFill.lineTo(size.width, size.height)
+                meanFill.close()
 
                 if (hasLiveRta) {
+                    // Subtle full-track Peak ghost + vivid LIVE dancing Rainbow analyzer!
+                    drawPath(peakFill, brush = rainbowSoft)
+                    drawPath(peakLine, color = Color.White.copy(alpha = 0.28f), style = Stroke(width = 1.6f))
+
                     val bins = result.freqBins
                     val base0 = liveCol0 * bins
                     val base1 = liveCol1 * bins
-                    val livePath = Path()
-                    val bStep = (bins / 360).coerceAtLeast(1)
-                    var lFirst = true
-                    for (b in 0 until bins step bStep) {
-                        val x = (b.toFloat() / (bins - 1).coerceAtLeast(1)) * size.width
-                        val db = result.spectrogramDb[base0 + b] +
-                            (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
-                        val lNorm = ((db - dbFloor) / range).coerceIn(0f, 1f)
-                        val ly = size.height * (1f - lNorm)
-                        if (lFirst) {
-                            livePath.moveTo(x, ly)
-                            lFirst = false
-                        } else {
-                            livePath.lineTo(x, ly)
+                    val liveLine = Path()
+                    val liveFill = Path()
+                    liveFill.moveTo(0f, size.height)
+                    for (col in 0..columns) {
+                        val t = col.toFloat() / columns
+                        val tNext = ((col + 1).toFloat() / columns).coerceAtMost(1f)
+                        val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
+                        val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
+                        val i0 = ((loHz / maxF) * (bins - 1)).toInt().coerceIn(0, bins - 1)
+                        val i1 = ((hiHz / maxF) * (bins - 1)).toInt().coerceIn(i0, bins - 1)
+                        var bestDb = dbFloor
+                        for (b in i0..i1) {
+                            val v = result.spectrogramDb[base0 + b] +
+                                (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
+                            if (v > bestDb) bestDb = v
                         }
+                        val x = t * size.width
+                        val lNorm = ((bestDb - dbFloor) / range).coerceIn(0f, 1f)
+                        val ly = size.height * (1f - lNorm)
+                        if (col == 0) liveLine.moveTo(x, ly) else liveLine.lineTo(x, ly)
+                        liveFill.lineTo(x, ly)
                     }
-                    drawPath(livePath, color = Color.White.copy(alpha = 0.92f), style = Stroke(width = 2.2f))
+                    liveFill.lineTo(size.width, size.height)
+                    liveFill.close()
+                    drawPath(liveFill, brush = rainbowFill)
+                    drawPath(
+                        liveLine,
+                        color = Color.White.copy(alpha = 0.90f),
+                        style = Stroke(width = 2.0f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+                } else {
+                    // Static gorgeous MiRA rainbow spectrum (Peak soft halo + Mean vivid core!)
+                    drawPath(peakFill, brush = rainbowSoft)
+                    drawPath(meanFill, brush = rainbowFill)
+                    drawPath(peakLine, brush = rainbowStroke, style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(meanLine, color = Color.White.copy(alpha = 0.65f), style = Stroke(width = 1.4f))
                 }
+
+                // Soft dark fade right along bottom floor for depth
+                drawRect(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(Color.Transparent, Color(0xCC03050B)),
+                        startY = size.height * 0.72f,
+                        endY = size.height
+                    ),
+                    size = size
+                )
 
                 scrubFraction?.let { frac ->
                     val x = frac * size.width
-                    val idx = (frac * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
+                    val freqHz = (fMin * exp(logRatio * frac.toDouble())).toFloat().coerceIn(0f, maxF)
+                    val idx = ((freqHz / maxF) * (peak.size - 1)).roundToInt().coerceIn(0, peak.lastIndex)
                     val pNorm = ((peak[idx] - dbFloor) / range).coerceIn(0f, 1f)
                     val mNorm = ((mean.getOrElse(idx) { dbFloor } - dbFloor) / range).coerceIn(0f, 1f)
                     val py = size.height * (1f - pNorm)
                     val my = size.height * (1f - mNorm)
                     drawLine(
-                        color = Color.White.copy(alpha = 0.55f),
+                        color = Color.White.copy(alpha = 0.65f),
                         start = Offset(x, 0f),
                         end = Offset(x, size.height),
                         strokeWidth = 1.5f
                     )
-                    drawCircle(color = dynTheme.accent, radius = 5f, center = Offset(x, py))
-                    drawCircle(color = dynTheme.secondaryAccent, radius = 4f, center = Offset(x, my))
+                    drawCircle(color = Color.White, radius = 5f, center = Offset(x, py))
+                    drawCircle(color = Color(0xFFFFD600), radius = 4f, center = Offset(x, my))
                 }
             }
         }
 
-        // Frequency X-axis
+        // Log Frequency X-axis
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 36.dp, top = 4.dp)
+                .padding(start = 36.dp, top = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            val ticks = 4
-            for (i in 0..ticks) {
-                val f = (result.maxFreqHz * i) / ticks
+            listOf("20", "100", "500", "2k", "10k", String.format(Locale.US, "%.0fk", result.maxFreqHz / 1000f)).forEach { lbl ->
                 Text(
-                    text = String.format(Locale.US, "%.0fk", f / 1000f),
+                    text = lbl,
                     color = QAudioColors.TextSecondary,
-                    fontSize = 10.sp,
+                    fontSize = 9.5.sp,
                     fontFamily = FontFamily.Monospace
                 )
-                if (i < ticks) Spacer(modifier = Modifier.weight(1f))
             }
         }
     }

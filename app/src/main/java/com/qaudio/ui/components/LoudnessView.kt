@@ -7,9 +7,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -775,18 +775,31 @@ private fun LoudnessHistogramCard(
                 color = QAudioColors.TextSecondary.copy(alpha = 0.85f)
             )
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 refOptions.forEach { (value, label) ->
-                    FilterChip(
-                        selected = selectedRefLufs == value,
-                        onClick = { onSelectRefLufs(value) },
-                        label = { Text(label, fontSize = 10.sp) },
-                        modifier = Modifier.height(28.dp)
-                    )
+                    val isSel = selectedRefLufs == value
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(30.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(
+                                if (isSel) dynTheme.accent.copy(alpha = 0.24f)
+                                else QAudioColors.ViewportBlack.copy(alpha = 0.65f)
+                            )
+                            .clickable { onSelectRefLufs(value) },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = label,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                            color = if (isSel) dynTheme.accent else QAudioColors.TextSecondary,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
@@ -812,6 +825,51 @@ private fun WaveScopeLauncherCard(
 ) {
     val dynTheme = LocalDynamicLabTheme.current
     val tpHighlight = result.truePeakDbtp > 0.0f
+    val actions = buildList {
+        add(
+            Triple(
+                "True Peak",
+                String.format(Locale.US, "%+.2f dBTP • %s", result.truePeakDbtp, formatPreciseTime(result.truePeakSec)),
+                result.truePeakSec
+            )
+        )
+        add(
+            Triple(
+                "Sample Peak",
+                String.format(Locale.US, "%+.2f dBFS • %s", result.samplePeakDbfs, formatPreciseTime(result.samplePeakSec)),
+                result.samplePeakSec
+            )
+        )
+        if (result.firstClipSec >= 0.0) {
+            add(
+                Triple(
+                    "1st Clip",
+                    String.format(Locale.US, "Run @ %s", formatPreciseTime(result.firstClipSec)),
+                    result.firstClipSec
+                )
+            )
+        }
+        if (result.longestClipSec >= 0.0) {
+            add(
+                Triple(
+                    "Longest Clip",
+                    String.format(Locale.US, "%d smp @ %s", result.longestClipSamples, formatPreciseTime(result.longestClipSec)),
+                    result.longestClipSec
+                )
+            )
+        }
+        if (result.durationSeconds > 0.0) {
+            val phSec = playbackProgress.coerceIn(0f, 1f) * result.durationSeconds
+            add(
+                Triple(
+                    "Playhead",
+                    String.format(Locale.US, "Inspect @ %s", formatPreciseTime(phSec)),
+                    phSec
+                )
+            )
+        }
+    }
+
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -823,87 +881,79 @@ private fun WaveScopeLauncherCard(
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .glossaryTrigger("wave_scope"),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = null,
-                        tint = if (tpHighlight) QAudioColors.StatusDanger else dynTheme.accent
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = if (tpHighlight) QAudioColors.StatusDanger else dynTheme.accent
+                )
+                Column {
+                    Text(
+                        text = "Zoomable Wave Scope ?",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = QAudioColors.TextPrimary
                     )
-                    Column {
-                        Text(
-                            text = "Zoomable Wave Scope ?",
-                            style = MaterialTheme.typography.labelMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = QAudioColors.TextPrimary
-                        )
-                        Text(
-                            text = "Inspect raw PCM dots + 4× Kaiser FIR curve",
-                            fontSize = 10.sp,
-                            color = QAudioColors.TextSecondary
-                        )
-                    }
+                    Text(
+                        text = "Inspect raw PCM dots + 4× Kaiser FIR curve",
+                        fontSize = 10.sp,
+                        color = QAudioColors.TextSecondary
+                    )
                 }
             }
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                FilterChip(
-                    selected = tpHighlight,
-                    onClick = { onInspectWave(result.truePeakSec, "True Peak") },
-                    label = {
-                        Text(
-                            text = String.format(Locale.US, "True Peak (%+.2f)", result.truePeakDbtp),
-                            fontSize = 10.5.sp
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                actions.chunked(2).forEach { pair ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        pair.forEach { (title, subtitle, sec) ->
+                            val isTpHot = title == "True Peak" && tpHighlight
+                            Card(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onInspectWave(sec, title) },
+                                shape = RoundedCornerShape(10.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isTpHot) QAudioColors.StatusDanger.copy(alpha = 0.55f)
+                                    else Color.White.copy(alpha = 0.10f)
+                                ),
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isTpHot) QAudioColors.StatusDanger.copy(alpha = 0.14f)
+                                    else QAudioColors.ViewportBlack.copy(alpha = 0.65f)
+                                )
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(
+                                        text = title,
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (isTpHot) QAudioColors.StatusDanger else QAudioColors.TextPrimary,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = subtitle,
+                                        style = MonoReadoutStyle,
+                                        fontSize = 9.sp,
+                                        color = QAudioColors.TextSecondary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                        if (pair.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
                     }
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = { onInspectWave(result.samplePeakSec, "Sample Peak") },
-                    label = {
-                        Text(
-                            text = String.format(Locale.US, "Sample (%+.2f)", result.samplePeakDbfs),
-                            fontSize = 10.5.sp
-                        )
-                    }
-                )
-                if (result.firstClipSec >= 0.0) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { onInspectWave(result.firstClipSec, "1st Clip") },
-                        label = { Text("1st Clip", fontSize = 10.5.sp) }
-                    )
-                }
-                if (result.longestClipSec >= 0.0) {
-                    FilterChip(
-                        selected = false,
-                        onClick = { onInspectWave(result.longestClipSec, "Longest Clip") },
-                        label = { Text("Longest Clip", fontSize = 10.5.sp) }
-                    )
-                }
-                if (result.durationSeconds > 0.0) {
-                    FilterChip(
-                        selected = false,
-                        onClick = {
-                            onInspectWave(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
-                        },
-                        label = { Text("Playhead", fontSize = 10.5.sp) }
-                    )
                 }
             }
         }

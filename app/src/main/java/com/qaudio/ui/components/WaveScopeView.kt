@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,11 +67,28 @@ fun WaveScopeDialog(
     state: WaveScopeUiState,
     result: NativeAnalysisResult?,
     playbackProgress: Float,
+    isPlaying: Boolean = false,
     onJumpTo: (centerSec: Double, label: String) -> Unit,
     onDismiss: () -> Unit
 ) {
     if (state is WaveScopeUiState.Idle) return
     val dynTheme = LocalDynamicLabTheme.current
+    var followLive by remember { mutableStateOf(false) }
+
+    // Auto-refresh Playhead snapshot during playback when LIVE follow is enabled
+    val currentLabel = when (state) {
+        is WaveScopeUiState.Ready -> state.label
+        is WaveScopeUiState.Loading -> state.label
+        else -> ""
+    }
+    LaunchedEffect(followLive, isPlaying, currentLabel, result) {
+        if (followLive && isPlaying && currentLabel == "Playhead" && result != null && result.durationSeconds > 0.0) {
+            while (true) {
+                kotlinx.coroutines.delay(240L)
+                onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -117,6 +135,15 @@ fun WaveScopeDialog(
                     }
                     Text(sub, style = MonoReadoutStyle, fontSize = 10.5.sp, color = QAudioColors.TextSecondary)
                 }
+                if (result != null && currentLabel == "Playhead") {
+                    IconButton(
+                        onClick = {
+                            onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+                        }
+                    ) {
+                        Icon(Icons.Default.Refresh, contentDescription = "Refresh Playhead", tint = dynTheme.accent)
+                    }
+                }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Default.Close, contentDescription = "Close Wave Scope", tint = QAudioColors.TextPrimary)
                 }
@@ -156,11 +183,22 @@ fun WaveScopeDialog(
                     }
                     if (result.durationSeconds > 0.0) {
                         FilterChip(
-                            selected = (state as? WaveScopeUiState.Ready)?.label == "Playhead",
+                            selected = currentLabel == "Playhead",
                             onClick = {
                                 onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
                             },
                             label = { Text("Playhead", fontSize = 11.sp) }
+                        )
+                        FilterChip(
+                            selected = followLive,
+                            onClick = {
+                                val next = !followLive
+                                followLive = next
+                                if (next) {
+                                    onJumpTo(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+                                }
+                            },
+                            label = { Text(if (followLive) "LIVE ●" else "Auto LIVE", fontSize = 11.sp) }
                         )
                     }
                 }

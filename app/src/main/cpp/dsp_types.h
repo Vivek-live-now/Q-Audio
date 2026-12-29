@@ -148,6 +148,11 @@ struct StereoStats {
     int32_t nebulaFreqBins = 0;
     int32_t nebulaPanBins = 0;
     std::vector<float> nebulaGrid;
+    // v1.7.0: Live time-indexed Nebula frames for reactive playback
+    // Packed bytes [slice * (liveRows * 2) + row * 2 + (0=pan 0..254 or 255 empty, 1=mag 0..255)]
+    int32_t nebulaLiveSlices = 0;
+    int32_t nebulaLiveRows = 0;
+    std::vector<uint8_t> nebulaLiveFrames;
 };
 
 struct WaveWindowData {

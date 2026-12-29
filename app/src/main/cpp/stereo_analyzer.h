@@ -38,10 +38,12 @@ private:
     size_t sampleCounter_ = 0;
     std::vector<float> points_;
 
-    // v1.6.1: High-res silky Stereo Nebula STFT (4096-pt packed L+iR FFT, interpolated + smoothed)
+    // v1.7.0: Crisp MiRA-style Nebula (4096-pt packed L+iR STFT) + live time-indexed sparks
     static constexpr int kNebulaFftSize = 4096;
     static constexpr int kNebulaFreqBins = 96;
     static constexpr int kNebulaPanBins = 81; // odd so bin 40 = exact center pan 0.0
+    static constexpr int kNebulaLiveRows = 48;
+    static constexpr int kNebulaMaxLiveSlices = 480;
     size_t nebulaHop_ = 4096;
     size_t nebulaSinceLast_ = 0;
     int nebulaBufPos_ = 0;
@@ -50,6 +52,7 @@ private:
     std::vector<float> nebulaHann_;
     std::vector<double> nebulaAccum_;
     std::vector<int> nebulaBinToRow_;
+    std::vector<uint8_t> nebulaRawLiveFrames_;
     void processNebulaFrame();
 };
 

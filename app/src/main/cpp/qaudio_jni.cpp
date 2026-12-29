@@ -34,7 +34,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I[F[F[F[FII[F)V"
+        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I[F[F[F[FII[FII[B)V"
     );
 
     jclass stringCls = env->FindClass("java/lang/String");
@@ -117,7 +117,10 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             env->NewFloatArray(0),
             0,
             0,
-            env->NewFloatArray(0)
+            env->NewFloatArray(0),
+            0,
+            0,
+            env->NewByteArray(0)
         );
     }
 
@@ -177,6 +180,17 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         jfloatArray arr = env->NewFloatArray(static_cast<jsize>(vec.size()));
         if (!vec.empty()) {
             env->SetFloatArrayRegion(arr, 0, static_cast<jsize>(vec.size()), vec.data());
+        }
+        return arr;
+    };
+
+    auto toByteArray = [&](const std::vector<uint8_t>& vec) {
+        jbyteArray arr = env->NewByteArray(static_cast<jsize>(vec.size()));
+        if (!vec.empty()) {
+            env->SetByteArrayRegion(
+                arr, 0, static_cast<jsize>(vec.size()),
+                reinterpret_cast<const jbyte*>(vec.data())
+            );
         }
         return arr;
     };
@@ -308,7 +322,10 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         isSummary ? emptyFloats() : toFloatArray(st.stereoTimeline),
         isSummary ? 0 : st.nebulaFreqBins,
         isSummary ? 0 : st.nebulaPanBins,
-        isSummary ? emptyFloats() : toFloatArray(st.nebulaGrid)
+        isSummary ? emptyFloats() : toFloatArray(st.nebulaGrid),
+        isSummary ? 0 : st.nebulaLiveSlices,
+        isSummary ? 0 : st.nebulaLiveRows,
+        isSummary ? env->NewByteArray(0) : toByteArray(st.nebulaLiveFrames)
     );
 }
 

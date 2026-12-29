@@ -817,8 +817,11 @@ int main() {
         assert(cLow <= 6);              // Hard Left
         assert(std::abs(cMid - 40) <= 3); // Center (bin 40)
         assert(cHigh >= 74);            // Hard Right
+        assert(st.nebulaLiveSlices > 0 && st.nebulaLiveRows == 48);
+        assert(st.nebulaLiveFrames.size() == static_cast<size_t>(st.nebulaLiveSlices) * 48 * 2);
         std::cout << "[Test 32] Stereo Nebula pan cols: 440Hz(L)=" << cLow
-                  << " 1.5kHz(C)=" << cMid << " 8kHz(R)=" << cHigh << " OK\n";
+                  << " 1.5kHz(C)=" << cMid << " 8kHz(R)=" << cHigh
+                  << " liveSlices=" << st.nebulaLiveSlices << " OK\n";
     }
 
     // 33) LoudnessAnalyzer::reconstruct4xFir exposes intersample overs between raw PCM dots

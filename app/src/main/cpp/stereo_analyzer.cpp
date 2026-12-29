@@ -59,13 +59,16 @@ void StereoAnalyzer::reset(int32_t sampleRate, int32_t channels, double expected
     points_.clear();
     points_.reserve(kMaxPlotPoints * 2);
 
-    // Nebula Scope: sample ~180 evenly spaced 4096-pt STFT frames (10.8 Hz bin spacing @ 44.1 kHz!)
-    nebulaHop_ = std::max<size_t>(kNebulaFftSize / 2, static_cast<size_t>(estSamples / 180.0));
+    // Nebula Scope: sample up to ~480 evenly spaced 4096-pt STFT frames (10.8 Hz @ 44.1 kHz)
+    // Powers both the crisp full-track spatial spectrogram and live-reactive playback sparks.
+    nebulaHop_ = std::max<size_t>(kNebulaFftSize / 2, static_cast<size_t>(estSamples / 360.0));
     nebulaSinceLast_ = 0;
     nebulaBufPos_ = 0;
     nebulaBufL_.assign(kNebulaFftSize, 0.0f);
     nebulaBufR_.assign(kNebulaFftSize, 0.0f);
     nebulaAccum_.assign(kNebulaFreqBins * kNebulaPanBins, 0.0);
+    nebulaRawLiveFrames_.clear();
+    nebulaRawLiveFrames_.reserve(kNebulaMaxLiveSlices * kNebulaLiveRows * 2);
     nebulaHann_.resize(kNebulaFftSize);
     for (int i = 0; i < kNebulaFftSize; ++i) {
         nebulaHann_[i] = 0.5f * (1.0f - std::cos(static_cast<float>(2.0 * kPi * i / (kNebulaFftSize - 1))));
@@ -99,6 +102,8 @@ void StereoAnalyzer::processNebulaFrame() {
     // Unpack real FFT(L) and FFT(R) from packed complex FFT(L + i*R) via Hermitian symmetry
     const int halfBins = kNebulaFftSize / 2;
     const float invNorm = 1.0f / static_cast<float>(halfBins);
+    double rowPL[kNebulaLiveRows] = {};
+    double rowPR[kNebulaLiveRows] = {};
     for (int k = 1; k <= halfBins; ++k) {
         int row = nebulaBinToRow_[k];
         if (row < 0) continue;
@@ -117,6 +122,44 @@ void StereoAnalyzer::processNebulaFrame() {
             0, kNebulaPanBins - 1
         );
         nebulaAccum_[row * kNebulaPanBins + panCol] += tot;
+        int liveRow = std::clamp((row * kNebulaLiveRows) / kNebulaFreqBins, 0, kNebulaLiveRows - 1);
+        rowPL[liveRow] += pL;
+        rowPR[liveRow] += pR;
+    }
+
+    // Store compact per-frame spark slice (pan 0..254, mag 0..255 relative to frame peak)
+    double frameMax = 0.0;
+    for (int r = 0; r < kNebulaLiveRows; ++r) {
+        double tot = rowPL[r] + rowPR[r];
+        if (tot > frameMax) frameMax = tot;
+    }
+    const size_t base = nebulaRawLiveFrames_.size();
+    nebulaRawLiveFrames_.resize(base + kNebulaLiveRows * 2, 255);
+    if (frameMax > 1e-10) {
+        constexpr double kLiveFloorDb = -36.0;
+        for (int r = 0; r < kNebulaLiveRows; ++r) {
+            double tot = rowPL[r] + rowPR[r];
+            if (tot <= 1e-12) {
+                nebulaRawLiveFrames_[base + r * 2] = 255;
+                nebulaRawLiveFrames_[base + r * 2 + 1] = 0;
+                continue;
+            }
+            double relDb = 10.0 * std::log10(tot / frameMax);
+            double norm = std::clamp((relDb - kLiveFloorDb) / (-kLiveFloorDb), 0.0, 1.0);
+            if (norm <= 0.04) {
+                nebulaRawLiveFrames_[base + r * 2] = 255;
+                nebulaRawLiveFrames_[base + r * 2 + 1] = 0;
+            } else {
+                double pan = std::clamp((rowPR[r] - rowPL[r]) / tot, -1.0, 1.0);
+                nebulaRawLiveFrames_[base + r * 2] = static_cast<uint8_t>(std::clamp(std::llround((pan + 1.0) * 127.0), 0LL, 254LL));
+                nebulaRawLiveFrames_[base + r * 2 + 1] = static_cast<uint8_t>(std::clamp(std::llround(norm * 255.0), 0LL, 255LL));
+            }
+        }
+    } else {
+        for (int r = 0; r < kNebulaLiveRows; ++r) {
+            nebulaRawLiveFrames_[base + r * 2] = 255;
+            nebulaRawLiveFrames_[base + r * 2 + 1] = 0;
+        }
     }
 }
 
@@ -263,7 +306,7 @@ StereoStats StereoAnalyzer::finish() const {
     blur1D(dense, tmpH, true);
     blur1D(tmpH, smooth, false);
 
-    // Normalize Nebula frequency x pan heatmap over a 56 dB dynamic range
+    // Crisp MiRA-style normalization: tight -38 dB floor + steep contrast curve (zero fog!)
     double maxCell = 0.0;
     for (double v : smooth) {
         if (v > maxCell) maxCell = v;
@@ -272,7 +315,7 @@ StereoStats StereoAnalyzer::finish() const {
         out.nebulaFreqBins = kNebulaFreqBins;
         out.nebulaPanBins = kNebulaPanBins;
         out.nebulaGrid.resize(kNebulaFreqBins * kNebulaPanBins, 0.0f);
-        const double floorDb = -56.0;
+        const double floorDb = -38.0;
         for (size_t i = 0; i < smooth.size(); ++i) {
             double v = smooth[i];
             if (v <= 1e-15) {
@@ -280,8 +323,30 @@ StereoStats StereoAnalyzer::finish() const {
             } else {
                 double relDb = 10.0 * std::log10(v / maxCell);
                 double norm = std::clamp((relDb - floorDb) / (-floorDb), 0.0, 1.0);
-                // Gentle power lift so delicate ambient stereo tails glow softly
-                out.nebulaGrid[i] = static_cast<float>(std::pow(norm, 0.92));
+                // Steep contrast keeps quiet edges pure pitch-black while neon cores glow sharply
+                out.nebulaGrid[i] = static_cast<float>(std::pow(norm, 1.75));
+            }
+        }
+    }
+
+    // Export up to kNebulaMaxLiveSlices time-indexed Nebula spark frames
+    const size_t stride = kNebulaLiveRows * 2;
+    const size_t rawSlices = nebulaRawLiveFrames_.size() / stride;
+    if (rawSlices > 0) {
+        out.nebulaLiveRows = kNebulaLiveRows;
+        if (rawSlices <= static_cast<size_t>(kNebulaMaxLiveSlices)) {
+            out.nebulaLiveSlices = static_cast<int32_t>(rawSlices);
+            out.nebulaLiveFrames = nebulaRawLiveFrames_;
+        } else {
+            out.nebulaLiveSlices = kNebulaMaxLiveSlices;
+            out.nebulaLiveFrames.resize(static_cast<size_t>(kNebulaMaxLiveSlices) * stride);
+            for (int s = 0; s < kNebulaMaxLiveSlices; ++s) {
+                size_t src = (static_cast<size_t>(s) * (rawSlices - 1)) / (kNebulaMaxLiveSlices - 1);
+                std::copy_n(
+                    nebulaRawLiveFrames_.data() + src * stride,
+                    stride,
+                    out.nebulaLiveFrames.data() + static_cast<size_t>(s) * stride
+                );
             }
         }
     }
