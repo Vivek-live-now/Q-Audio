@@ -22,13 +22,16 @@ private:
     double sumMidSq_ = 0.0;
     double sumSideSq_ = 0.0;
 
-    // Block correlation tracking for minCorrelation
+    // Block correlation & width tracking (100 ms / 10 Hz)
     size_t blockSamples_ = 4096;
     size_t curBlockCount_ = 0;
     double blkLL_ = 0.0;
     double blkRR_ = 0.0;
     double blkLR_ = 0.0;
+    double blkMidSq_ = 0.0;
+    double blkSideSq_ = 0.0;
     float minCorr_ = 1.0f;
+    std::vector<float> rawStereoTimeline_;
 
     // Strided vectorscope point sampling (up to 2400 (mid, side) points)
     size_t pointStride_ = 64;

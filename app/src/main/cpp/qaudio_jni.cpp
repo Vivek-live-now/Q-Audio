@@ -34,7 +34,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         "(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;"
         "IIIDJZIIZ[FIIFFFLjava/lang/String;[F[F[F"
         "FFFFFFFIIFFFFZZLjava/lang/String;[F"
-        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I[F)V"
+        "Ljava/lang/String;JJFFIIFFII[Ljava/lang/String;[F[F[FLjava/lang/String;[D[I[F[F[F[F)V"
     );
 
     jclass stringCls = env->FindClass("java/lang/String");
@@ -111,6 +111,9 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
             makeStr(""),
             env->NewDoubleArray(0),
             env->NewIntArray(0),
+            env->NewFloatArray(0),
+            env->NewFloatArray(0),
+            env->NewFloatArray(0),
             env->NewFloatArray(0)
         );
     }
@@ -178,7 +181,7 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
     const auto& l = decoded.loudness;
     const auto& st = decoded.stereo;
 
-    const jdouble extStatsVals[18] = {
+    const jdouble extStatsVals[21] = {
         l.samplePeakSec,
         l.truePeakSec,
         static_cast<jdouble>(l.maxMomentaryLufs),
@@ -196,10 +199,13 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         static_cast<jdouble>(l.bandSubsonicDb),
         static_cast<jdouble>(l.bandBassDb),
         static_cast<jdouble>(l.bandMidDb),
-        static_cast<jdouble>(l.bandTrebleDb)
+        static_cast<jdouble>(l.bandTrebleDb),
+        static_cast<jdouble>(l.minPsrDb),
+        l.minPsrSec,
+        static_cast<jdouble>(l.avgPsrDb)
     };
-    jdoubleArray extStatsArr = env->NewDoubleArray(18);
-    env->SetDoubleArrayRegion(extStatsArr, 0, 18, extStatsVals);
+    jdoubleArray extStatsArr = env->NewDoubleArray(21);
+    env->SetDoubleArrayRegion(extStatsArr, 0, 21, extStatsVals);
 
     const jint extCountVals[8] = {
         l.strictOverSamples,
@@ -293,7 +299,10 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
         makeStr(isSummary ? "" : cutoff.confidenceDetails),
         extStatsArr,
         extCountArr,
-        isSummary ? emptyFloats() : toFloatArray(l.liveBandEnergyTimeline)
+        isSummary ? emptyFloats() : toFloatArray(l.liveBandEnergyTimeline),
+        isSummary ? emptyFloats() : toFloatArray(l.dynamicsTimeline),
+        isSummary ? emptyFloats() : toFloatArray(l.lufsHistogram),
+        isSummary ? emptyFloats() : toFloatArray(st.stereoTimeline)
     );
 }
 

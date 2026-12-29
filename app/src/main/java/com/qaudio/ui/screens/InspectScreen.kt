@@ -378,13 +378,15 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         result = success.result,
                         playbackProgress = playbackProgress,
                         isPlaying = isPlaying,
-                        isFullScreen = true
+                        isFullScreen = true,
+                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                     )
                     3 -> StereoView(
                         result = success.result,
                         playbackProgress = playbackProgress,
                         isPlaying = isPlaying,
-                        isFullScreen = true
+                        isFullScreen = true,
+                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                     )
                     else -> Column(
                         modifier = Modifier
@@ -910,12 +912,14 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 2 -> LoudnessView(
                                     result = state.result,
                                     playbackProgress = playbackProgress,
-                                    isPlaying = isPlaying
+                                    isPlaying = isPlaying,
+                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                                 )
                                 3 -> StereoView(
                                     result = state.result,
                                     playbackProgress = playbackProgress,
-                                    isPlaying = isPlaying
+                                    isPlaying = isPlaying,
+                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                                 )
                                 else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     BitDepthView(

@@ -20,7 +20,9 @@ void StereoAnalyzer::reset(int32_t sampleRate, int32_t channels, double expected
     blockSamples_ = std::max<size_t>(1024, static_cast<size_t>(sampleRate_ / 10));
     curBlockCount_ = 0;
     blkLL_ = blkRR_ = blkLR_ = 0.0;
+    blkMidSq_ = blkSideSq_ = 0.0;
     minCorr_ = 1.0f;
+    rawStereoTimeline_.clear();
 
     double estSamples = (expectedDurationSeconds > 0.0)
         ? (expectedDurationSeconds * sampleRate_)
@@ -53,15 +55,26 @@ void StereoAnalyzer::pushFrames(const float* left, const float* right, size_t co
         blkLL_ += dl * dl;
         blkRR_ += dr * dr;
         blkLR_ += dl * dr;
+        blkMidSq_ += mid * mid;
+        blkSideSq_ += side * side;
         curBlockCount_++;
 
         if (curBlockCount_ >= blockSamples_) {
             double denom = std::sqrt(blkLL_ * blkRR_);
+            float cVal = -2.0f; // silent/single-channel undefined sentinel
             if (denom > 1e-10) {
                 float c = static_cast<float>(std::clamp(blkLR_ / denom, -1.0, 1.0));
+                cVal = c;
                 if (c < minCorr_) minCorr_ = c;
             }
+            double msTotal = blkMidSq_ + blkSideSq_;
+            float wVal = (msTotal > 1e-12)
+                ? static_cast<float>(std::clamp(blkSideSq_ / msTotal, 0.0, 1.0))
+                : -1.0f;
+            rawStereoTimeline_.push_back(cVal);
+            rawStereoTimeline_.push_back(wVal);
             blkLL_ = blkRR_ = blkLR_ = 0.0;
+            blkMidSq_ = blkSideSq_ = 0.0;
             curBlockCount_ = 0;
         }
 
@@ -76,6 +89,19 @@ void StereoAnalyzer::pushFrames(const float* left, const float* right, size_t co
 StereoStats StereoAnalyzer::finish() const {
     StereoStats out;
     out.vectorscopePoints = points_;
+
+    const size_t totalSlices = rawStereoTimeline_.size() / 2;
+    const size_t kMaxSlices = 3600;
+    if (totalSlices <= kMaxSlices) {
+        out.stereoTimeline = rawStereoTimeline_;
+    } else {
+        out.stereoTimeline.reserve(kMaxSlices * 2);
+        for (size_t i = 0; i < kMaxSlices; ++i) {
+            size_t src = (i * (totalSlices - 1)) / (kMaxSlices - 1);
+            out.stereoTimeline.push_back(rawStereoTimeline_[src * 2]);
+            out.stereoTimeline.push_back(rawStereoTimeline_[src * 2 + 1]);
+        }
+    }
 
     double denom = std::sqrt(sumLL_ * sumRR_);
     if (denom > 1e-12) {

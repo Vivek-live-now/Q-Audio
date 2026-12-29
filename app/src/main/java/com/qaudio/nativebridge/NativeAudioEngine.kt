@@ -73,7 +73,10 @@ class NativeAnalysisResult(
     val confidenceDetails: String = "",
     val extendedStats: DoubleArray = DoubleArray(0),
     val extendedCounts: IntArray = IntArray(0),
-    val liveBandEnergyTimeline: FloatArray = FloatArray(0)
+    val liveBandEnergyTimeline: FloatArray = FloatArray(0),
+    val dynamicsTimeline: FloatArray = FloatArray(0),
+    val lufsHistogram: FloatArray = FloatArray(0),
+    val stereoTimeline: FloatArray = FloatArray(0)
 ) {
     val verdict: ForensicVerdict
         get() = ForensicVerdict.fromCode(verdictCode)
@@ -98,6 +101,11 @@ class NativeAnalysisResult(
     val bandMidDb: Float get() = extendedStats.getOrElse(16) { -120.0 }.toFloat()
     val bandTrebleDb: Float get() = extendedStats.getOrElse(17) { -120.0 }.toFloat()
     val hasExtendedStats: Boolean get() = extendedStats.size >= 18
+    // v1.5.0: PSR (3 s window) summary metrics
+    val minPsrDb: Float get() = extendedStats.getOrElse(18) { -1.0 }.toFloat()
+    val minPsrSec: Double get() = extendedStats.getOrElse(19) { -1.0 }
+    val avgPsrDb: Float get() = extendedStats.getOrElse(20) { -1.0 }.toFloat()
+    val hasPsrStats: Boolean get() = extendedStats.size >= 21 && minPsrSec >= 0.0
 
     val strictOverSamples: Int get() = extendedCounts.getOrElse(0) { 0 }
     val clipEvents: Int get() = extendedCounts.getOrElse(1) { 0 }

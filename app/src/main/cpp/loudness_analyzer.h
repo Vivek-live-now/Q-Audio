@@ -50,8 +50,10 @@ private:
     double curSubEnergyL_ = 0.0;
     double curSubEnergyR_ = 0.0;
     float curSubPeak_ = 0.0f;
+    float curSubTruePeak_ = 0.0f;
     std::vector<double> subEnergies_;
     std::vector<float> subPeaks_;
+    std::vector<float> subTruePeaks_;
 
     // 3 s blocks for Dynamic Range (DR) score
     size_t drBlockSamples_ = 144000;
@@ -173,10 +175,12 @@ private:
     int histPosR_ = 0;
     int tpActiveL_ = 0;
     int tpActiveR_ = 0;
+    int tpSubActiveL_ = 0;
+    int tpSubActiveR_ = 0;
 
     void initKWeightingFilters();
     void initBandSplitFilters();
-    void updateTruePeak(float sample, float hist[kTpTaps * 2], int& histPos, int& tpActive, uint64_t frameIdx);
+    void updateTruePeak(float sample, float hist[kTpTaps * 2], int& histPos, int& tpActive, int& tpSubActive, uint64_t frameIdx);
     void updateClipState(float sample, ClipChannelState& state, uint64_t frameIdx);
     static Biquad makeLowpass(double fs, double fc, double q);
     static Biquad makeHighpass(double fs, double fc, double q);

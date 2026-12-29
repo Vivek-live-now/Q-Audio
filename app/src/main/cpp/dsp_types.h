@@ -121,6 +121,15 @@ struct LoudnessStats {
     std::vector<float> blockPeakDbfsTimeline;
     // Interleaved [sub, bass, mid, treble] relative dB share per time slice
     std::vector<float> liveBandEnergyTimeline;
+    // v1.5.0: Shared 10 Hz loudness & PSR (3 s window) telemetry
+    float minPsrDb = -1.0f;          // Minimum gated PSR(t) where LUFS_ST > -40 LUFS (-1 if none)
+    double minPsrSec = -1.0;         // Timestamp of minimum gated PSR(t)
+    float avgPsrDb = -1.0f;          // Mean gated PSR(t) (-1 if none)
+    // Interleaved [shortTermLufs, psrDb, blockTruePeakDbtp] per 100 ms slice (up to 3600)
+    // psrDb = -1.0f sentinel when gated (LUFS_ST <= -40 LUFS)
+    std::vector<float> dynamicsTimeline;
+    // 45-bin short-term LUFS distribution histogram covering [-45, 0) LUFS (1 LU/bin), normalized density
+    std::vector<float> lufsHistogram;
 };
 
 struct StereoStats {
@@ -133,6 +142,8 @@ struct StereoStats {
     std::string statusLabel;
     // Interleaved (mid, side) coordinates in [-1, 1] for vectorscope plotting
     std::vector<float> vectorscopePoints;
+    // v1.5.0: Interleaved [correlation (-1..+1 or -2 silent), width (0..1 or -1 silent)] @ 10 Hz (up to 3600)
+    std::vector<float> stereoTimeline;
 };
 
 struct AnalysisReport {

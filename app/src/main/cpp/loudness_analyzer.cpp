@@ -36,8 +36,10 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     curSubEnergyL_ = 0.0;
     curSubEnergyR_ = 0.0;
     curSubPeak_ = 0.0f;
+    curSubTruePeak_ = 0.0f;
     subEnergies_.clear();
     subPeaks_.clear();
+    subTruePeaks_.clear();
 
     drBlockSamples_ = std::max<size_t>(1, static_cast<size_t>(sampleRate_ * 3));
     curDrSamples_ = 0;
@@ -108,6 +110,8 @@ void LoudnessAnalyzer::reset(int32_t sampleRate, int32_t channels) {
     histPosR_ = 0;
     tpActiveL_ = 0;
     tpActiveR_ = 0;
+    tpSubActiveL_ = 0;
+    tpSubActiveR_ = 0;
 }
 
 LoudnessAnalyzer::Biquad LoudnessAnalyzer::makeLowpass(double fs, double fc, double q) {
@@ -199,20 +203,26 @@ void LoudnessAnalyzer::updateTruePeak(
     float hist[kTpTaps * 2],
     int& histPos,
     int& tpActive,
+    int& tpSubActive,
     uint64_t frameIdx
 ) {
     hist[histPos] = sample;
     hist[histPos + kTpTaps] = sample;
 
     // Exact L1-norm skip bound: max phase L1 = 1.984061 < 2.0f.
-    // If all 16 samples in the window satisfy |s| <= 0.5 * min(maxTruePeak_, 1.0f),
-    // no phase output can exceed maxTruePeak_ or 1.0f (intersample over).
+    // Global True Peak & intersample overs track maxTruePeak_ / 1.0f;
+    // Block-local curSubTruePeak_ tracks accurate TP_3s(t) for PSR(t) down to -46 dBFS.
+    const float absS = std::abs(sample);
     const float skipThresh = std::min(maxTruePeak_, 1.0f) * 0.5f;
-    if (std::abs(sample) > skipThresh) {
+    if (absS > skipThresh) {
         tpActive = kTpTaps;
     }
+    const float subSkipThresh = std::max(0.005f, std::min(curSubTruePeak_, 1.0f) * 0.5f);
+    if (absS > subSkipThresh) {
+        tpSubActive = kTpTaps;
+    }
 
-    if (tpActive > 0) {
+    if (tpActive > 0 || tpSubActive > 0) {
         const float* x = hist + (histPos + 1); // contiguous oldest -> newest
         bool hasIntersampleOver = false;
         for (int phase = 0; phase < 4; ++phase) {
@@ -222,6 +232,9 @@ void LoudnessAnalyzer::updateTruePeak(
                 acc += coef[k] * x[k];
             }
             float v = std::abs(acc);
+            if (v > curSubTruePeak_) {
+                curSubTruePeak_ = v;
+            }
             if (v > maxTruePeak_) {
                 maxTruePeak_ = v;
                 maxTruePeakFrame_ = (frameIdx >= 8) ? (frameIdx - 8) : 0;
@@ -230,10 +243,11 @@ void LoudnessAnalyzer::updateTruePeak(
                 hasIntersampleOver = true;
             }
         }
-        if (hasIntersampleOver && std::abs(sample) <= 1.0f) {
+        if (tpActive > 0 && hasIntersampleOver && absS <= 1.0f) {
             intersampleOvers_++;
         }
-        tpActive--;
+        if (tpActive > 0) tpActive--;
+        if (tpSubActive > 0) tpSubActive--;
     }
 
     histPos = (histPos + 1) & (kTpTaps - 1);
@@ -347,9 +361,9 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             updateClipState(r, clipStateR_, frameIdx);
         }
 
-        updateTruePeak(l, histL_, histPosL_, tpActiveL_, frameIdx);
+        updateTruePeak(l, histL_, histPosL_, tpActiveL_, tpSubActiveL_, frameIdx);
         if (stereo) {
-            updateTruePeak(r, histR_, histPosR_, tpActiveR_, frameIdx);
+            updateTruePeak(r, histR_, histPosR_, tpActiveR_, tpSubActiveR_, frameIdx);
         }
 
         // Silence & internal gap tracking
@@ -439,6 +453,7 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             }
             subEnergies_.push_back(e);
             subPeaks_.push_back(curSubPeak_);
+            subTruePeaks_.push_back(std::max(curSubTruePeak_, curSubPeak_));
 
             double bt = curBandSqSub_ + curBandSqBass_ + curBandSqMid_ + curBandSqTreble_;
             auto toSliceDb = [&](double v) -> float {
@@ -454,6 +469,7 @@ void LoudnessAnalyzer::pushFrames(const float* left, const float* right, size_t 
             curSubEnergyL_ = 0.0;
             curSubEnergyR_ = 0.0;
             curSubPeak_ = 0.0f;
+            curSubTruePeak_ = 0.0f;
             curBandSqSub_ = 0.0;
             curBandSqBass_ = 0.0;
             curBandSqMid_ = 0.0;
@@ -713,20 +729,47 @@ LoudnessStats LoudnessAnalyzer::finish() const {
         }
     }
 
-    // Short-term (3 s = 30 x 100 ms sub-blocks) max & LRA
+    // Short-term (3 s = 30 x 100 ms sub-blocks) max, LRA, PSR(t) = TP_3s(t) - LUFS_ST(t), & histogram
     if (subEnergies_.size() >= 30) {
         std::vector<double> stEnergy;
         std::vector<double> stLufs;
-        stEnergy.reserve(subEnergies_.size() - 29);
-        stLufs.reserve(subEnergies_.size() - 29);
+        std::vector<float> rawStLufs;
+        std::vector<float> rawPsr;
+        std::vector<float> rawTp3s;
+        const size_t nWin = subEnergies_.size() - 29;
+        stEnergy.reserve(nWin);
+        stLufs.reserve(nWin);
+        rawStLufs.reserve(nWin);
+        rawPsr.reserve(nWin);
+        rawTp3s.reserve(nWin);
+
+        constexpr int kHistBins = 45; // [-45, 0) LUFS, 1 LU/bin
+        std::vector<double> histCounts(kHistBins, 0.0);
+        double histTotal = 0.0;
 
         float maxSt = -70.0f;
         size_t maxStIdx = 0;
-        for (size_t i = 0; i + 29 < subEnergies_.size(); ++i) {
+        double minPsr = 1e9;
+        size_t minPsrIdx = 0;
+        bool hasPsr = false;
+        double sumPsr = 0.0;
+        size_t psrCount = 0;
+
+        for (size_t i = 0; i < nWin; ++i) {
             double sum = 0.0;
-            for (size_t k = 0; k < 30; ++k) sum += subEnergies_[i + k];
+            float tp3sLin = 0.0f;
+            for (size_t k = 0; k < 30; ++k) {
+                sum += subEnergies_[i + k];
+                if (i + k < subTruePeaks_.size() && subTruePeaks_[i + k] > tp3sLin) {
+                    tp3sLin = subTruePeaks_[i + k];
+                }
+            }
             double z = sum / 30.0;
             double l = (z > 1e-12) ? (-0.691 + 10.0 * std::log10(z)) : -120.0;
+            float tp3sDb = toDb(tp3sLin, -120.0);
+            rawStLufs.push_back(static_cast<float>(std::clamp(l, -70.0, 6.0)));
+            rawTp3s.push_back(tp3sDb);
+
             if (l > maxSt) {
                 maxSt = static_cast<float>(l);
                 maxStIdx = i;
@@ -734,10 +777,53 @@ LoudnessStats LoudnessAnalyzer::finish() const {
             if (l > -70.0) {
                 stEnergy.push_back(z);
                 stLufs.push_back(l);
+                if (l >= -45.0) {
+                    int bin = std::clamp(static_cast<int>(std::floor(l + 45.0)), 0, kHistBins - 1);
+                    histCounts[bin] += 1.0;
+                    histTotal += 1.0;
+                }
+            }
+            // Industry-standard PSR(3 s): TP_3s(t) - LUFS_ST(t), gated to LUFS_ST > -40 LUFS
+            if (l > -40.0) {
+                double psr = tp3sDb - l;
+                rawPsr.push_back(static_cast<float>(std::clamp(psr, -10.0, 60.0)));
+                sumPsr += psr;
+                psrCount++;
+                if (!hasPsr || psr < minPsr) {
+                    minPsr = psr;
+                    minPsrIdx = i;
+                    hasPsr = true;
+                }
+            } else {
+                rawPsr.push_back(-99.0f); // gated sentinel
             }
         }
         out.maxShortTermLufs = maxSt;
         out.maxShortTermSec = static_cast<double>(maxStIdx) * (static_cast<double>(step100msSamples_) / fs);
+
+        if (hasPsr && psrCount > 0) {
+            out.minPsrDb = static_cast<float>(minPsr);
+            out.minPsrSec = static_cast<double>(minPsrIdx) * (static_cast<double>(step100msSamples_) / fs);
+            out.avgPsrDb = static_cast<float>(sumPsr / static_cast<double>(psrCount));
+        }
+
+        if (histTotal > 0.0) {
+            out.lufsHistogram.resize(kHistBins, 0.0f);
+            for (int b = 0; b < kHistBins; ++b) {
+                out.lufsHistogram[b] = static_cast<float>(histCounts[b] / histTotal);
+            }
+        }
+
+        // Pack interleaved [shortTermLufs, psrDb, blockTruePeakDbtp] (up to 3600 points = 6 min @ 10 Hz)
+        const size_t kMaxPts = 3600;
+        const size_t outCount = std::min(kMaxPts, nWin);
+        out.dynamicsTimeline.reserve(outCount * 3);
+        for (size_t idx = 0; idx < outCount; ++idx) {
+            size_t src = (outCount > 1) ? ((idx * (nWin - 1)) / (outCount - 1)) : 0;
+            out.dynamicsTimeline.push_back(rawStLufs[src]);
+            out.dynamicsTimeline.push_back(rawPsr[src]);
+            out.dynamicsTimeline.push_back(rawTp3s[src]);
+        }
 
         if (!stEnergy.empty()) {
             double absMean = std::accumulate(stEnergy.begin(), stEnergy.end(), 0.0) /

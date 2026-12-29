@@ -7,6 +7,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,17 +24,27 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +61,7 @@ fun LoudnessView(
     playbackProgress: Float = 0f,
     isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
+    onSeekFraction: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
@@ -75,6 +89,19 @@ fun LoudnessView(
         val p1 = result.blockPeakDbfsTimeline.getOrElse(liveIdx1) { p0 }
         p0 + (p1 - p0) * liveFrac
     } else result.samplePeakDbfs
+
+    // Live 3 s window telemetry (LUFS_ST & PSR(3 s)) from shared 10 Hz dynamicsTimeline
+    val dynCount = result.dynamicsTimeline.size / 3
+    val hasDynLive = (isPlaying || playbackProgress > 0.001f) && dynCount > 0
+    val dynIdx = if (hasDynLive) {
+        (playbackProgress.coerceIn(0f, 1f) * (dynCount - 1)).roundToInt().coerceIn(0, dynCount - 1)
+    } else 0
+    val liveShortTermLufs = if (hasDynLive) result.dynamicsTimeline[dynIdx * 3] else null
+    val livePsrDb = if (hasDynLive) {
+        val v = result.dynamicsTimeline[dynIdx * 3 + 1]
+        if (v > -50f) v else null
+    } else null
+    var selectedRefLufs by remember { mutableStateOf<Float?>(null) }
 
     val targetNorm = ((result.integratedLufs + 40f) / 40f).coerceIn(0f, 1f)
     val animNorm by animateFloatAsState(
@@ -228,20 +255,48 @@ fun LoudnessView(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = String.format(Locale.US, "LIVE Momentary: %.1f LUFS", liveMomentaryLufs),
+                            text = String.format(Locale.US, "LIVE Mom: %.1f LUFS", liveMomentaryLufs),
                             style = MonoReadoutStyle,
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             color = dynTheme.accent
                         )
                         Text(
-                            text = String.format(Locale.US, "Block Peak: %+.1f dBFS", liveBlockPeak),
+                            text = if (livePsrDb != null) {
+                                String.format(Locale.US, "PSR %.1f dB", livePsrDb)
+                            } else {
+                                String.format(Locale.US, "Peak %+.1f dBFS", liveBlockPeak)
+                            },
                             style = MonoReadoutStyle,
                             fontSize = 11.sp,
-                            color = QAudioColors.TextSecondary
+                            color = when {
+                                livePsrDb == null -> QAudioColors.TextSecondary
+                                livePsrDb < 6f -> QAudioColors.StatusDanger
+                                livePsrDb < 8f -> QAudioColors.StatusWarning
+                                else -> QAudioColors.LabTeal
+                            }
                         )
                     }
                 }
             }
+        }
+
+        if (dynCount >= 2) {
+            PsrTimelineCard(
+                result = result,
+                playbackProgress = playbackProgress,
+                isLive = hasDynLive,
+                livePsrDb = livePsrDb,
+                onSeekFraction = onSeekFraction
+            )
+        }
+
+        if (result.lufsHistogram.size >= 10) {
+            LoudnessHistogramCard(
+                result = result,
+                selectedRefLufs = selectedRefLufs,
+                onSelectRefLufs = { selectedRefLufs = it },
+                liveShortTermLufs = liveShortTermLufs
+            )
         }
 
         Card(
@@ -271,6 +326,28 @@ fun LoudnessView(
                 )
                 LoudnessRow("Loudness Range (LRA)", String.format(Locale.US, "%.1f LU", result.loudnessRangeLu), glossaryKey = "lra")
                 LoudnessRow("PLR (Peak-to-Loudness)", String.format(Locale.US, "%.1f dB", result.plrDb), glossaryKey = "plr")
+                if (result.hasPsrStats) {
+                    val psrColor = when {
+                        result.minPsrDb < 6f -> QAudioColors.StatusDanger
+                        result.minPsrDb < 8f -> QAudioColors.StatusWarning
+                        else -> QAudioColors.LabTeal
+                    }
+                    LoudnessRow(
+                        label = "Min PSR (3 s window)",
+                        value = formatTimedMetric(
+                            String.format(Locale.US, "%.1f dB", result.minPsrDb),
+                            result.minPsrSec,
+                            showTime = true
+                        ),
+                        valueColor = psrColor,
+                        glossaryKey = "psr"
+                    )
+                    LoudnessRow(
+                        label = "Avg PSR (3 s window)",
+                        value = String.format(Locale.US, "%.1f dB", result.avgPsrDb),
+                        glossaryKey = "psr"
+                    )
+                }
                 LoudnessRow(
                     label = "Sample Peak",
                     value = formatTimedMetric(
@@ -437,6 +514,265 @@ fun LoudnessView(
                             result.ch2DrScore,
                             result.ch2ClippedSamples
                         )
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PsrTimelineCard(
+    result: NativeAnalysisResult,
+    playbackProgress: Float,
+    isLive: Boolean,
+    livePsrDb: Float?,
+    onSeekFraction: ((Float) -> Unit)?
+) {
+    val dynTheme = LocalDynamicLabTheme.current
+    val tl = result.dynamicsTimeline
+    val count = tl.size / 3
+    if (count < 2) return
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glossaryTrigger("psr"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "PSR Dynamics Timeline (3 s window) ?",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QAudioColors.TextPrimary
+                )
+                val badgeText = when {
+                    isLive && livePsrDb != null -> String.format(Locale.US, "LIVE %.1f dB", livePsrDb)
+                    result.hasPsrStats -> String.format(Locale.US, "Min %.1f @ %s", result.minPsrDb, formatPreciseTime(result.minPsrSec))
+                    else -> "Gated"
+                }
+                val badgeColor = when {
+                    isLive && livePsrDb != null -> if (livePsrDb < 6f) QAudioColors.StatusDanger else if (livePsrDb < 8f) QAudioColors.StatusWarning else QAudioColors.LabTeal
+                    result.hasPsrStats && result.minPsrDb < 6f -> QAudioColors.StatusDanger
+                    result.hasPsrStats && result.minPsrDb < 8f -> QAudioColors.StatusWarning
+                    else -> QAudioColors.LabTeal
+                }
+                Text(badgeText, style = MonoReadoutStyle, fontSize = 10.5.sp, color = badgeColor)
+            }
+
+            val seekMod = if (onSeekFraction != null) {
+                Modifier
+                    .pointerInput(result) {
+                        detectTapGestures { offset ->
+                            onSeekFraction((offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                        }
+                    }
+                    .pointerInput(result) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            onSeekFraction((change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                        }
+                    }
+            } else Modifier
+
+            val minScale = 0f
+            val maxScale = 24f
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(86.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(QAudioColors.ViewportBlack)
+                    .then(seekMod)
+            ) {
+                fun yFor(psr: Float): Float =
+                    size.height * (1f - ((psr - minScale) / (maxScale - minScale)).coerceIn(0f, 1f))
+
+                // Subtle zone bands: < 6 dB (heavily limited), 6–8 dB (loud master), > 8 dB (dynamic)
+                val y6 = yFor(6f)
+                val y8 = yFor(8f)
+                val y12 = yFor(12f)
+                drawRect(QAudioColors.StatusDanger.copy(alpha = 0.08f), Offset(0f, y6), Size(size.width, size.height - y6))
+                drawRect(QAudioColors.StatusWarning.copy(alpha = 0.06f), Offset(0f, y8), Size(size.width, y6 - y8))
+                val dash = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
+                drawLine(QAudioColors.StatusDanger.copy(alpha = 0.35f), Offset(0f, y6), Offset(size.width, y6), strokeWidth = 1f, pathEffect = dash)
+                drawLine(QAudioColors.StatusWarning.copy(alpha = 0.35f), Offset(0f, y8), Offset(size.width, y8), strokeWidth = 1f, pathEffect = dash)
+                drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, y12), Offset(size.width, y12), strokeWidth = 1f, pathEffect = dash)
+
+                val step = ((count / 360).coerceAtLeast(1))
+                val path = Path()
+                var penDown = false
+                for (i in 0 until count step step) {
+                    val psr = tl[i * 3 + 1]
+                    if (psr <= -50f) {
+                        penDown = false
+                        continue
+                    }
+                    val x = (i.toFloat() / (count - 1).coerceAtLeast(1)) * size.width
+                    val y = yFor(psr)
+                    if (!penDown) {
+                        path.moveTo(x, y)
+                        penDown = true
+                    } else {
+                        path.lineTo(x, y)
+                    }
+                }
+                drawPath(
+                    path = path,
+                    color = dynTheme.accent,
+                    style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+
+                // Mark global Min PSR point
+                if (result.hasPsrStats && result.durationSeconds > 0.0) {
+                    val minX = (result.minPsrSec / result.durationSeconds).toFloat().coerceIn(0f, 1f) * size.width
+                    val minY = yFor(result.minPsrDb)
+                    drawCircle(color = QAudioColors.StatusDanger, radius = 5f, center = Offset(minX, minY))
+                }
+
+                if (isLive) {
+                    val px = playbackProgress.coerceIn(0f, 1f) * size.width
+                    drawLine(Color.White.copy(alpha = 0.9f), Offset(px, 0f), Offset(px, size.height), strokeWidth = 2f)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("0:00  •  <6 dB limited", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text("6–8 dB loud  •  >8 dB open", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text(formatPreciseTime(result.durationSeconds), fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun LoudnessHistogramCard(
+    result: NativeAnalysisResult,
+    selectedRefLufs: Float?,
+    onSelectRefLufs: (Float?) -> Unit,
+    liveShortTermLufs: Float?
+) {
+    val dynTheme = LocalDynamicLabTheme.current
+    val bins = result.lufsHistogram
+    val binCount = bins.size
+    val maxVal = bins.maxOrNull()?.coerceAtLeast(1e-4f) ?: 1f
+    val refOptions = listOf(null to "Off", -14f to "−14", -16f to "−16", -18f to "−18", -23f to "−23")
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glossaryTrigger("lufs_histogram"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Loudness Distribution (Short-Term 3 s) ?",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QAudioColors.TextPrimary
+                )
+                Text(
+                    text = String.format(Locale.US, "I %.1f", result.integratedLufs),
+                    style = MonoReadoutStyle,
+                    fontSize = 10.5.sp,
+                    color = dynTheme.accent
+                )
+            }
+
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(82.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(QAudioColors.ViewportBlack)
+            ) {
+                val barSlot = size.width / binCount
+                val barW = (barSlot - 1.5f).coerceAtLeast(1.5f)
+                for (b in 0 until binCount) {
+                    val norm = (bins[b] / maxVal).coerceIn(0f, 1f)
+                    if (norm <= 0f) continue
+                    val lufsCenter = -45f + b + 0.5f
+                    val color = when {
+                        lufsCenter > -9f -> QAudioColors.StatusDanger.copy(alpha = 0.85f)
+                        lufsCenter > -13f -> QAudioColors.StatusWarning.copy(alpha = 0.85f)
+                        else -> dynTheme.accent.copy(alpha = 0.82f)
+                    }
+                    val h = (norm * (size.height - 6f)).coerceAtLeast(2f)
+                    drawRect(
+                        color = color,
+                        topLeft = Offset(b * barSlot, size.height - h),
+                        size = Size(barW, h)
+                    )
+                }
+                // Integrated LUFS vertical reference line
+                val intX = ((result.integratedLufs + 45f) / 45f).coerceIn(0f, 1f) * size.width
+                drawLine(Color.White.copy(alpha = 0.9f), Offset(intX, 0f), Offset(intX, size.height), strokeWidth = 2f)
+
+                // Optional playback normalization reference line
+                if (selectedRefLufs != null) {
+                    val refX = ((selectedRefLufs + 45f) / 45f).coerceIn(0f, 1f) * size.width
+                    drawLine(
+                        color = dynTheme.secondaryAccent,
+                        start = Offset(refX, 0f),
+                        end = Offset(refX, size.height),
+                        strokeWidth = 2.5f,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 4f), 0f)
+                    )
+                }
+
+                // Live short-term LUFS marker
+                if (liveShortTermLufs != null && liveShortTermLufs >= -45f) {
+                    val liveX = ((liveShortTermLufs + 45f) / 45f).coerceIn(0f, 1f) * size.width
+                    drawCircle(
+                        color = Color.White,
+                        radius = 4.5f,
+                        center = Offset(liveX, 8f)
+                    )
+                }
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("-45 LUFS", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text("-30", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text("-15", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text("0 LUFS", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+            }
+
+            Text(
+                text = "Playback normalization references",
+                fontSize = 9.5.sp,
+                color = QAudioColors.TextSecondary.copy(alpha = 0.85f)
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                refOptions.forEach { (value, label) ->
+                    FilterChip(
+                        selected = selectedRefLufs == value,
+                        onClick = { onSelectRefLufs(value) },
+                        label = { Text(label, fontSize = 10.sp) },
+                        modifier = Modifier.height(28.dp)
                     )
                 }
             }

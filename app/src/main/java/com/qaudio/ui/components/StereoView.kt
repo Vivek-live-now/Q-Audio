@@ -7,6 +7,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,7 +19,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -28,9 +32,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PointMode
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,6 +59,7 @@ fun StereoView(
     playbackProgress: Float = 0f,
     isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
+    onSeekFraction: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
@@ -114,6 +124,7 @@ fun StereoView(
         modifier
             .fillMaxSize()
             .background(dynTheme.backdropBottom)
+            .verticalScroll(rememberScrollState())
             .padding(16.dp)
     } else {
         modifier.fillMaxWidth()
@@ -121,7 +132,7 @@ fun StereoView(
 
     Column(modifier = rootMod, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(
-            modifier = if (isFullScreen) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
             colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
@@ -173,8 +184,8 @@ fun StereoView(
 
                 val scopeMod = if (isFullScreen) {
                     Modifier
-                        .weight(1f)
-                        .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                        .fillMaxWidth(0.76f)
+                        .aspectRatio(1f)
                 } else {
                     Modifier
                         .fillMaxWidth(0.82f)
@@ -297,6 +308,15 @@ fun StereoView(
             }
         }
 
+        if (result.stereoTimeline.size >= 4) {
+            StereoTimelineCard(
+                result = result,
+                playbackProgress = playbackProgress,
+                isLive = isLive,
+                onSeekFraction = onSeekFraction
+            )
+        }
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -315,6 +335,172 @@ fun StereoView(
                     String.format(Locale.US, "%+.2f dB", liveBalDb),
                     "ms_ratio"
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StereoTimelineCard(
+    result: NativeAnalysisResult,
+    playbackProgress: Float,
+    isLive: Boolean,
+    onSeekFraction: ((Float) -> Unit)?
+) {
+    val dynTheme = LocalDynamicLabTheme.current
+    val tl = result.stereoTimeline
+    val count = tl.size / 2
+    if (count < 2) return
+
+    val seekMod = if (onSeekFraction != null) {
+        Modifier
+            .pointerInput(result) {
+                detectTapGestures { offset ->
+                    onSeekFraction((offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                }
+            }
+            .pointerInput(result) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    onSeekFraction((change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                }
+            }
+    } else Modifier
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.09f)),
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glossaryTrigger("stereo_timeline"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Correlation & Width Timeline ?",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = QAudioColors.TextPrimary
+                )
+                Text(
+                    text = "10 Hz",
+                    style = MonoReadoutStyle,
+                    fontSize = 10.sp,
+                    color = QAudioColors.TextSecondary
+                )
+            }
+
+            // Trace 1: Phase Correlation (-1 .. +1) with red dip highlighting below 0
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Phase Correlation", fontSize = 10.sp, color = QAudioColors.TextSecondary)
+                Text("-1  •  0  •  +1", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+            }
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(64.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(QAudioColors.ViewportBlack)
+                    .then(seekMod)
+            ) {
+                val zeroY = size.height * 0.5f
+                drawRect(
+                    color = QAudioColors.StatusDanger.copy(alpha = 0.08f),
+                    topLeft = Offset(0f, zeroY),
+                    size = Size(size.width, size.height - zeroY)
+                )
+                drawLine(Color.White.copy(alpha = 0.25f), Offset(0f, zeroY), Offset(size.width, zeroY), strokeWidth = 1f)
+
+                val step = (count / 360).coerceAtLeast(1)
+                val path = Path()
+                var penDown = false
+                for (i in 0 until count step step) {
+                    val c = tl[i * 2]
+                    if (c < -1.5f) {
+                        penDown = false
+                        continue
+                    }
+                    val x = (i.toFloat() / (count - 1).coerceAtLeast(1)) * size.width
+                    val y = size.height * (1f - ((c + 1f) * 0.5f).coerceIn(0f, 1f))
+                    if (c < 0f) {
+                        drawLine(
+                            color = QAudioColors.StatusDanger.copy(alpha = 0.45f),
+                            start = Offset(x, zeroY),
+                            end = Offset(x, y),
+                            strokeWidth = 2.5f
+                        )
+                    }
+                    if (!penDown) {
+                        path.moveTo(x, y)
+                        penDown = true
+                    } else {
+                        path.lineTo(x, y)
+                    }
+                }
+                drawPath(
+                    path = path,
+                    color = QAudioColors.LabTeal,
+                    style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                if (isLive) {
+                    val px = playbackProgress.coerceIn(0f, 1f) * size.width
+                    drawLine(Color.White.copy(alpha = 0.9f), Offset(px, 0f), Offset(px, size.height), strokeWidth = 2f)
+                }
+            }
+
+            // Trace 2: Stereo Width (0% .. 100% Side energy share)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Stereo Width (Side Energy)", fontSize = 10.sp, color = QAudioColors.TextSecondary)
+                Text("0% Mono  •  50% Wide", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+            }
+            Canvas(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(QAudioColors.ViewportBlack)
+                    .then(seekMod)
+            ) {
+                val midY = size.height * 0.5f
+                drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, midY), Offset(size.width, midY), strokeWidth = 1f)
+                val step = (count / 360).coerceAtLeast(1)
+                val path = Path()
+                var penDown = false
+                for (i in 0 until count step step) {
+                    val w = tl[i * 2 + 1]
+                    if (w < 0f) {
+                        penDown = false
+                        continue
+                    }
+                    val x = (i.toFloat() / (count - 1).coerceAtLeast(1)) * size.width
+                    val y = size.height * (1f - w.coerceIn(0f, 1f))
+                    if (!penDown) {
+                        path.moveTo(x, y)
+                        penDown = true
+                    } else {
+                        path.lineTo(x, y)
+                    }
+                }
+                drawPath(
+                    path = path,
+                    color = dynTheme.secondaryAccent,
+                    style = Stroke(width = 2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+                if (isLive) {
+                    val px = playbackProgress.coerceIn(0f, 1f) * size.width
+                    drawLine(Color.White.copy(alpha = 0.9f), Offset(px, 0f), Offset(px, size.height), strokeWidth = 2f)
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("0:00", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text(formatPreciseTime(result.durationSeconds), fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
             }
         }
     }

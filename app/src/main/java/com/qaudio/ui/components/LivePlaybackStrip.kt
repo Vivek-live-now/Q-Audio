@@ -50,6 +50,8 @@ import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.pow
 import kotlin.math.roundToInt
@@ -196,10 +198,33 @@ private fun computeLiveFrameStats(
 
     val bands = FloatArray(bandCount)
     val ultraMask = BooleanArray(bandCount)
+    val maxF = result.maxFreqHz.coerceAtLeast(1000f)
+    val fMin = 20f.coerceAtMost(maxF * 0.5f)
+    val logRatio = ln((maxF / fMin).toDouble()).coerceAtLeast(1e-6)
+    val binDenom = (bins - 1).coerceAtLeast(1).toFloat()
+
+    // Log-spaced frequency bins so Sub/Bass/Mid/Treb align musically & visually with the readout row
+    for (i in 0 until bandCount) {
+        val loHz = if (i == 0) 0f else (fMin * exp(logRatio * (i.toDouble() / bandCount))).toFloat()
+        val hiHz = (fMin * exp(logRatio * ((i + 1).toDouble() / bandCount))).toFloat()
+        val bStart = ((loHz / maxF) * binDenom).toInt().coerceIn(0, bins - 1)
+        val bEnd = ((hiHz / maxF) * binDenom).toInt().coerceIn(bStart, bins - 1)
+        var maxNorm = 0f
+        var hasUltra = false
+        for (b in bStart..bEnd) {
+            val db = data[base0 + b] + (data[base1 + b] - data[base0 + b]) * lerpT
+            val norm = ((db - dbFloor) / range).coerceIn(0f, 1f)
+            if (norm > maxNorm) maxNorm = norm
+            val fHz = (b.toFloat() / binDenom) * maxF
+            if (fHz >= 20000f) hasUltra = true
+        }
+        bands[i] = maxNorm
+        ultraMask[i] = hasUltra
+    }
 
     for (b in 0 until bins) {
         val db = data[base0 + b] + (data[base1 + b] - data[base0 + b]) * lerpT
-        val fHz = (b.toFloat() / (bins - 1).coerceAtLeast(1)) * result.maxFreqHz
+        val fHz = (b.toFloat() / binDenom) * maxF
         if (db > peakDb) {
             peakDb = db
             peakBin = b
@@ -210,10 +235,6 @@ private fun computeLiveFrameStats(
         if (fHz >= 20000f && db > ultraPeak) {
             ultraPeak = db
         }
-        val bandIdx = ((b * bandCount) / bins).coerceIn(0, bandCount - 1)
-        val norm = ((db - dbFloor) / range).coerceIn(0f, 1f)
-        if (norm > bands[bandIdx]) bands[bandIdx] = norm
-        if (fHz >= 20000f) ultraMask[bandIdx] = true
     }
 
     val peakFreqKhz = ((peakBin.toFloat() / (bins - 1).coerceAtLeast(1)) * result.maxFreqHz) / 1000f
@@ -329,6 +350,7 @@ fun LivePlaybackStrip(
                     MiniLiveSpectrumBars(
                         bands = stats.bandsNorm,
                         ultrasonicMask = stats.ultrasonicBandMask,
+                        maxFreqHz = result.maxFreqHz,
                         accent = dynTheme.accent,
                         secondaryAccent = dynTheme.secondaryAccent,
                         modifier = Modifier
@@ -423,6 +445,7 @@ fun LivePlaybackStrip(
                             MiniLiveSpectrumBars(
                                 bands = stats.bandsNorm,
                                 ultrasonicMask = stats.ultrasonicBandMask,
+                                maxFreqHz = result.maxFreqHz,
                                 accent = dynTheme.accent,
                                 secondaryAccent = dynTheme.secondaryAccent,
                                 modifier = Modifier
@@ -464,6 +487,7 @@ fun LivePlaybackStrip(
 private fun MiniLiveSpectrumBars(
     bands: FloatArray,
     ultrasonicMask: BooleanArray,
+    maxFreqHz: Float,
     accent: Color,
     secondaryAccent: Color,
     modifier: Modifier = Modifier
@@ -473,6 +497,24 @@ private fun MiniLiveSpectrumBars(
         val slotW = size.width / count
         val barW = (slotW * 0.72f).coerceAtLeast(2f)
         val gapX = (slotW - barW) * 0.5f
+
+        // Subtle vertical band dividers at 30 Hz, 250 Hz, and 4 kHz (log-spaced)
+        val maxF = maxFreqHz.coerceAtLeast(1000f)
+        val fMin = 20f.coerceAtMost(maxF * 0.5f)
+        val logDenom = ln((maxF / fMin).toDouble()).coerceAtLeast(1e-6)
+        listOf(30f, 250f, 4000f).forEach { cutHz ->
+            if (cutHz > fMin && cutHz < maxF) {
+                val frac = (ln((cutHz / fMin).toDouble()) / logDenom).toFloat().coerceIn(0f, 1f)
+                val x = frac * size.width
+                drawLine(
+                    color = Color.White.copy(alpha = 0.20f),
+                    start = Offset(x, 0f),
+                    end = Offset(x, size.height),
+                    strokeWidth = 1f
+                )
+            }
+        }
+
         for (i in 0 until count) {
             val v = bands[i].coerceIn(0f, 1f)
             val h = (size.height * v).coerceAtLeast(2f)

@@ -662,6 +662,124 @@ int main() {
         std::cout << "[Test 28] RFC-1321 MD5 vectors OK\n";
     }
 
+    // 29) PSR (3 s window) uses the 3-second window's own peak (not global track peak)
+    //     and gates out silence (LUFS_ST <= -40 LUFS).
+    {
+        constexpr int fs = 48000;
+        qaudio::LoudnessAnalyzer la;
+        la.reset(fs, 2);
+        std::vector<float> bufL(fs), bufR(fs);
+        // 4 seconds of silence -> must be gated out (-99 sentinel)
+        std::fill(bufL.begin(), bufL.end(), 0.0f);
+        std::fill(bufR.begin(), bufR.end(), 0.0f);
+        for (int s = 0; s < 4; ++s) la.pushFrames(bufL.data(), bufR.data(), fs);
+
+        // 5 seconds of steady 1 kHz sine at -12 dBFS (amp ~0.2512) -> crest ~3 dB, PSR ~3 dB
+        const float ampSteady = std::pow(10.0f, -12.0f / 20.0f);
+        for (int s = 0; s < 5; ++s) {
+            for (int i = 0; i < fs; ++i) {
+                float v = ampSteady * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * (s * fs + i) / fs);
+                bufL[i] = v;
+                bufR[i] = v;
+            }
+            la.pushFrames(bufL.data(), bufR.data(), fs);
+        }
+
+        // 4 seconds of same sine with ONE loud 0 dBFS transient at the end (12 dB louder!)
+        for (int s = 0; s < 4; ++s) {
+            for (int i = 0; i < fs; ++i) {
+                float v = ampSteady * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * (s * fs + i) / fs);
+                bufL[i] = v;
+                bufR[i] = v;
+            }
+            if (s == 3) {
+                bufL[fs - 10] = 0.99f;
+                bufR[fs - 10] = 0.99f;
+            }
+            la.pushFrames(bufL.data(), bufR.data(), fs);
+        }
+
+        auto st = la.finish();
+        const size_t nDyn = st.dynamicsTimeline.size() / 3;
+        assert(nDyn >= 90);
+        // Window 0 (pure silence 0..3 s) must be gated out (-99)
+        assert(st.dynamicsTimeline[1] <= -50.0f);
+        // Window at t=5 s (5..8 s, steady -12 dBFS dual-mono sine before the transient)
+        // BS.1770-4 sums L+R power (+3 dB), so a dual-mono sine has TP == LUFS_ST -> PSR ~ 0.0 dB!
+        // It must NOT include the late 0.99 transient (+12 dB higher)!
+        const size_t midIdx = 50;
+        const float midPsr = st.dynamicsTimeline[midIdx * 3 + 1];
+        assert(midPsr > -0.5f && midPsr < 1.0f);
+        // Window near end (10..13 s) MUST include the 0.99 transient -> PSR jumps > 10 dB
+        const float endPsr = st.dynamicsTimeline[(nDyn - 1) * 3 + 1];
+        assert(endPsr > 10.0f);
+        assert(st.minPsrSec >= 0.0 && st.minPsrDb > -0.5f && st.minPsrDb < 1.0f);
+        std::cout << "[Test 29] PSR(3s) local window mid=" << midPsr
+                  << " dB end=" << endPsr << " dB min=" << st.minPsrDb
+                  << " dB @ " << st.minPsrSec << "s OK\n";
+    }
+
+    // 30) Short-term LUFS histogram sums to 1.0 and peaks at expected 1 LU bin
+    {
+        constexpr int fs = 48000;
+        qaudio::LoudnessAnalyzer la;
+        la.reset(fs, 2);
+        std::vector<float> buf(fs * 5);
+        const float amp = std::pow(10.0f, -15.0f / 20.0f);
+        for (size_t i = 0; i < buf.size(); ++i) {
+            buf[i] = amp * std::sin(2.0 * 3.14159265358979323846 * 1000.0 * i / fs);
+        }
+        la.pushFrames(buf.data(), buf.data(), buf.size());
+        auto st = la.finish();
+        assert(st.lufsHistogram.size() == 45);
+        double sum = 0.0;
+        int peakBin = 0;
+        for (int b = 0; b < 45; ++b) {
+            sum += st.lufsHistogram[b];
+            if (st.lufsHistogram[b] > st.lufsHistogram[peakBin]) peakBin = b;
+        }
+        const float peakLufs = -45.0f + peakBin + 0.5f;
+        assert(std::abs(sum - 1.0) < 1e-4);
+        assert(std::abs(peakLufs - st.integratedLufs) <= 1.5f);
+        std::cout << "[Test 30] LUFS histogram sum=" << sum << " peakBin=" << peakLufs
+                  << " LUFS vs I=" << st.integratedLufs << " LUFS OK\n";
+    }
+
+    // 31) StereoAnalyzer 10 Hz correlation & width timeline tracks mono, L-only, and phase-inverted segments
+    {
+        constexpr int fs = 48000;
+        qaudio::StereoAnalyzer sa;
+        sa.reset(fs, 2, 1.5);
+        const size_t half = fs / 2;
+        std::vector<float> L(half), R(half);
+        // 0.0-0.5 s: mono (L == R) -> corr +1, width 0
+        for (size_t i = 0; i < half; ++i) {
+            float v = 0.5f * std::sin(2.0 * 3.14159265358979323846 * 440.0 * i / fs);
+            L[i] = v; R[i] = v;
+        }
+        sa.pushFrames(L.data(), R.data(), half);
+        // 0.5-1.0 s: L-only hard pan -> corr undefined (-2), width 0.5
+        std::fill(R.begin(), R.end(), 0.0f);
+        sa.pushFrames(L.data(), R.data(), half);
+        // 1.0-1.5 s: phase-inverted (L == -R) -> corr -1, width 1.0
+        for (size_t i = 0; i < half; ++i) R[i] = -L[i];
+        sa.pushFrames(L.data(), R.data(), half);
+
+        auto st = sa.finish();
+        const size_t n = st.stereoTimeline.size() / 2;
+        assert(n >= 14);
+        // Mono segment (slice 2)
+        assert(std::abs(st.stereoTimeline[2 * 2] - 1.0f) < 0.01f);
+        assert(st.stereoTimeline[2 * 2 + 1] < 0.01f);
+        // Hard-pan L-only segment (slice 7)
+        assert(st.stereoTimeline[7 * 2] < -1.5f);
+        assert(std::abs(st.stereoTimeline[7 * 2 + 1] - 0.5f) < 0.02f);
+        // Phase-inverted segment (slice 12)
+        assert(std::abs(st.stereoTimeline[12 * 2] - (-1.0f)) < 0.01f);
+        assert(st.stereoTimeline[12 * 2 + 1] > 0.99f);
+        std::cout << "[Test 31] Stereo 10 Hz timeline (mono/pan/inverted) OK\n";
+    }
+
     std::cout << "All Q-Audio C++ DSP tests passed!\n";
     return 0;
 }

@@ -394,6 +394,40 @@ object ForensicGlossaryCatalog {
             }
         ),
         GlossaryEntry(
+            key = "psr",
+            title = "PSR (3 s Peak-to-Short-Term Loudness)",
+            category = "Loudness & Dynamics",
+            meaning = "Short-window dynamic headroom defined as TP_3s(t) − LUFS_ST(t), gated to active sections where LUFS_ST > −40 LUFS. Unlike track-wide PLR, PSR uses each 3-second window's own True Peak so one loud transient never distorts quieter sections.",
+            targets = "Open/Dynamic: >8 dB • Loud Master: 6–8 dB • Heavily Limited: <6 dB",
+            liveInsight = { res, _ ->
+                if (res != null && res.hasPsrStats) {
+                    String.format(Locale.US, "Min PSR %.1f dB @ %s • Avg PSR %.1f dB.", res.minPsrDb, formatPreciseTime(res.minPsrSec), res.avgPsrDb)
+                } else null
+            }
+        ),
+        GlossaryEntry(
+            key = "lufs_histogram",
+            title = "Short-Term Loudness Distribution",
+            category = "Loudness & Dynamics",
+            meaning = "Histogram of 3-second short-term LUFS values across −45 to 0 LUFS (1 LU bins). A wide spread indicates expressive verses and choruses; a tall narrow spike means constant loudness. Target chips are optional playback normalization references, not hard mastering rules.",
+            targets = "Streaming ref: −14 LUFS • Apple ref: −16 LUFS • RG2 ref: −18 LUFS • EBU R128: −23 LUFS",
+            liveInsight = { res, _ ->
+                res?.let { String.format(Locale.US, "Integrated %.1f LUFS • LRA %.1f LU.", it.integratedLufs, it.loudnessRangeLu) }
+            }
+        ),
+        GlossaryEntry(
+            key = "stereo_timeline",
+            title = "Correlation & Width Timeline",
+            category = "Stereo Forensics",
+            meaning = "Plots two separate 10 Hz traces over time: Phase Correlation (−1 out-of-phase to +1 mono, red dips show cancellation risk) and Stereo Width (Side energy share: 0% mono, ~50% uncorrelated wide stereo, 100% pure side).",
+            targets = "Correlation > 0.0 (avoid sustained red dips) • Width 5–50% typical stereo music",
+            liveInsight = { res, _ ->
+                res?.let {
+                    String.format(Locale.US, "Track avg correlation %+.3f • min block %+.3f.", it.stereoCorrelation, it.minStereoCorrelation)
+                }
+            }
+        ),
+        GlossaryEntry(
             key = "lra",
             title = "Loudness Range (LRA)",
             category = "Loudness & Dynamics",
