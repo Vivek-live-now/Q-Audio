@@ -55,7 +55,9 @@ import com.qaudio.ui.theme.MonoReadoutStyle
 import com.qaudio.ui.theme.QAudioColors
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.ln
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
@@ -361,15 +363,25 @@ private fun StereoNebulaCard(result: NativeAnalysisResult) {
 
     val nebulaBitmap = remember(grid, fBins, pBins) {
         val pixels = IntArray(fBins * pBins)
+        val denomF = (fBins - 1).coerceAtLeast(1).toFloat()
         for (row in 0 until fBins) {
-            // Flip vertically so low frequencies sit at bottom, high at top
+            // Flip vertically so sub-bass crimson sits at bottom, airy cyan/violet at top
             val dstRow = (fBins - 1) - row
+            val freqNorm = row.toFloat() / denomF
             for (col in 0 until pBins) {
                 val v = grid[row * pBins + col].coerceIn(0f, 1f)
-                pixels[dstRow * pBins + col] = nebulaColorArgb(v)
+                pixels[dstRow * pBins + col] = nebulaMiraColorArgb(freqNorm, v)
             }
         }
         Bitmap.createBitmap(pixels, pBins, fBins, Bitmap.Config.ARGB_8888).asImageBitmap()
+    }
+
+    val nyquist = (result.sampleRate * 0.5).coerceAtLeast(1000.0)
+    val fMin = 20.0
+    val logSpan = ln(nyquist / fMin).coerceAtLeast(1e-6)
+    val tickFreqs = remember(nyquist) {
+        listOf(50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0, 20000.0)
+            .filter { it < nyquist * 0.96 }
     }
 
     Card(
@@ -390,114 +402,149 @@ private fun StereoNebulaCard(result: NativeAnalysisResult) {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "Stereo Nebula (Frequency × Pan) ?",
+                    text = "Nebula • Spatial Spectrogram ?",
                     style = MaterialTheme.typography.labelMedium,
                     color = QAudioColors.TextPrimary
                 )
                 Text(
-                    text = "L/R STFT",
+                    text = "4096-pt L/R STFT",
                     style = MonoReadoutStyle,
                     fontSize = 10.sp,
                     color = QAudioColors.TextSecondary
                 )
             }
 
+            // Tall portrait plume so tight crimson bass flares smoothly into cyan/violet highs
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(172.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(QAudioColors.ViewportBlack)
+                    .height(320.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(Color(0xFF040710))
             ) {
                 Image(
                     bitmap = nebulaBitmap,
-                    contentDescription = "Stereo Nebula Frequency by Pan Heatmap",
+                    contentDescription = "Stereo Nebula Spatial Spectrogram",
                     contentScale = ContentScale.FillBounds,
-                    filterQuality = FilterQuality.Low,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize()
                 )
-                // Crisp center axis hairline & subtle frequency labels
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val cx = size.width * 0.5f
-                    drawLine(
-                        color = Color.White.copy(alpha = 0.22f),
-                        start = Offset(cx, 0f),
-                        end = Offset(cx, size.height),
-                        strokeWidth = 1f
-                    )
-                    // Subtle gridlines at 25%, 50%, 75% height
-                    listOf(0.25f, 0.5f, 0.75f).forEach { frac ->
-                        val y = size.height * frac
-                        drawLine(
-                            color = Color.White.copy(alpha = 0.10f),
-                            start = Offset(0f, y),
-                            end = Offset(size.width, y),
-                            strokeWidth = 1f
-                        )
+                    // Subtle center & quarter pan guides
+                    drawLine(Color.White.copy(alpha = 0.20f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
+                    drawLine(Color.White.copy(alpha = 0.07f), Offset(size.width * 0.25f, 0f), Offset(size.width * 0.25f, size.height), strokeWidth = 1f)
+                    drawLine(Color.White.copy(alpha = 0.07f), Offset(size.width * 0.75f, 0f), Offset(size.width * 0.75f, size.height), strokeWidth = 1f)
+                    // Subtle log-spaced horizontal frequency hairlines
+                    tickFreqs.forEach { f ->
+                        val fracFromBottom = (ln(f / fMin) / logSpan).toFloat().coerceIn(0f, 1f)
+                        val y = size.height * (1f - fracFromBottom)
+                        drawLine(Color.White.copy(alpha = 0.10f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                     }
                 }
-                Column(
+                // Subtle top L / Center / R overlay
+                Row(
                     modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 6.dp, top = 4.dp, bottom = 4.dp)
-                        .fillMaxSize(),
-                    verticalArrangement = Arrangement.SpaceBetween
+                        .fillMaxWidth()
+                        .align(Alignment.TopCenter)
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    val topKhz = String.format(Locale.US, "%.0fk", (result.sampleRate * 0.5f) / 1000f)
-                    Text(topKhz, fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.65f))
-                    Text("2k", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.55f))
-                    Text("200", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.55f))
-                    Text("20", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.65f))
+                    Text("Left", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.52f))
+                    Text("Center", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.68f))
+                    Text("Right", fontSize = 8.5.sp, color = Color.White.copy(alpha = 0.52f))
+                }
+                // Exact log-positioned frequency labels along left edge
+                androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val hDp = maxHeight
+                    tickFreqs.forEach { f ->
+                        val fracFromBottom = (ln(f / fMin) / logSpan).toFloat().coerceIn(0.03f, 0.96f)
+                        val yOffset = hDp * (1f - fracFromBottom) - 6.dp
+                        val lbl = if (f >= 1000.0) String.format(Locale.US, "%.0fk", f / 1000.0) else String.format(Locale.US, "%.0f", f)
+                        Text(
+                            text = lbl,
+                            fontSize = 8.sp,
+                            color = Color.White.copy(alpha = 0.56f),
+                            modifier = Modifier.padding(start = 6.dp, top = yOffset.coerceAtLeast(14.dp))
+                        )
+                    }
                 }
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Hard Left", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
-                Text("Center (Mono)", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
+                Text("Color = Freq • Glow = Energy", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
                 Text("Hard Right", fontSize = 9.5.sp, color = QAudioColors.TextSecondary)
             }
             Text(
                 text = "High-frequency narrowing may reflect mixing choices, stereo encoding, or joint-stereo processing.",
                 fontSize = 9.5.sp,
-                color = QAudioColors.TextSecondary.copy(alpha = 0.80f)
+                color = QAudioColors.TextSecondary.copy(alpha = 0.78f)
             )
         }
     }
 }
 
-private fun nebulaColorArgb(t: Float): Int {
-    val v = t.coerceIn(0f, 1f)
-    if (v <= 0.01f) return android.graphics.Color.rgb(7, 10, 18)
-    val r: Int
-    val g: Int
-    val b: Int
+/**
+ * FLUX MiRA-inspired spatial spectrogram coloring:
+ *   Hue maps to log frequency (Red bass -> Orange -> Yellow-Green -> Cyan -> Violet highs)
+ *   Luminance maps to normalized STFT power density, blooming toward white-hot cores.
+ */
+private fun nebulaMiraColorArgb(freqNorm: Float, intensity: Float): Int {
+    val bgR = 4f
+    val bgG = 7f
+    val bgB = 16f
+    if (intensity <= 0.008f) return android.graphics.Color.rgb(bgR.toInt(), bgG.toInt(), bgB.toInt())
+
+    val f = freqNorm.coerceIn(0f, 1f)
+    val baseR: Float
+    val baseG: Float
+    val baseB: Float
     when {
-        v < 0.28f -> {
-            val k = v / 0.28f
-            r = (7 + k * 8).toInt()
-            g = (10 + k * 58).toInt()
-            b = (18 + k * 112).toInt()
+        f < 0.22f -> { // Sub/Bass: rich crimson red -> scarlet
+            val k = f / 0.22f
+            baseR = 225f + 30f * k
+            baseG = 14f + 50f * k
+            baseB = 22f - 12f * k
         }
-        v < 0.58f -> {
-            val k = (v - 0.28f) / 0.30f
-            r = (15 + k * 25).toInt()
-            g = (68 + k * 140).toInt()
-            b = (130 + k * 95).toInt()
+        f < 0.38f -> { // Low-mid: orange -> golden amber
+            val k = (f - 0.22f) / 0.16f
+            baseR = 255f
+            baseG = 64f + 152f * k
+            baseB = 10f + 12f * k
         }
-        v < 0.82f -> {
-            val k = (v - 0.58f) / 0.24f
-            r = (40 + k * 208).toInt()
-            g = (208 - k * 18).toInt()
-            b = (225 - k * 155).toInt()
+        f < 0.56f -> { // Mid: yellow -> vivid emerald green
+            val k = (f - 0.38f) / 0.18f
+            baseR = 255f - 210f * k
+            baseG = 216f + 24f * k
+            baseB = 22f + 78f * k
         }
-        else -> {
-            val k = (v - 0.82f) / 0.18f
-            r = (248 + k * 7).toInt()
-            g = (190 + k * 62).toInt()
-            b = (70 + k * 170).toInt()
+        f < 0.76f -> { // Upper-mid: emerald -> electric cyan
+            val k = (f - 0.56f) / 0.20f
+            baseR = 45f - 10f * k
+            baseG = 240f - 25f * k
+            baseB = 100f + 155f * k
+        }
+        else -> { // Highs/Air: ice cyan -> blue-violet
+            val k = (f - 0.76f) / 0.24f
+            baseR = 35f + 120f * k
+            baseG = 215f - 95f * k
+            baseB = 255f
         }
     }
-    return android.graphics.Color.rgb(r.coerceIn(0, 255), g.coerceIn(0, 255), b.coerceIn(0, 255))
+
+    val v = intensity.coerceIn(0f, 1f)
+    val glow = v.toDouble().pow(1.12).toFloat()
+    val core = ((v - 0.68f) / 0.32f).coerceIn(0f, 1f).let { it * it * 0.72f }
+
+    val r = (bgR + (baseR - bgR) * glow) * (1f - core) + 255f * core
+    val g = (bgG + (baseG - bgG) * glow) * (1f - core) + 255f * core
+    val b = (bgB + (baseB - bgB) * glow) * (1f - core) + 255f * core
+    return android.graphics.Color.rgb(
+        r.toInt().coerceIn(0, 255),
+        g.toInt().coerceIn(0, 255),
+        b.toInt().coerceIn(0, 255)
+    )
 }
 
 @Composable
@@ -632,10 +679,18 @@ private fun StereoTimelineCard(
                 drawLine(Color.White.copy(alpha = 0.14f), Offset(0f, midY), Offset(size.width, midY), strokeWidth = 1f)
                 val step = (count / 360).coerceAtLeast(1)
                 val path = Path()
+                val fillPath = Path()
                 var penDown = false
+                var firstX = 0f
+                var lastX = 0f
                 for (i in 0 until count step step) {
                     val w = tl[i * 2 + 1]
                     if (w < 0f) {
+                        if (penDown) {
+                            fillPath.lineTo(lastX, size.height)
+                            fillPath.lineTo(firstX, size.height)
+                            fillPath.close()
+                        }
                         penDown = false
                         continue
                     }
@@ -643,11 +698,21 @@ private fun StereoTimelineCard(
                     val y = size.height * (1f - w.coerceIn(0f, 1f))
                     if (!penDown) {
                         path.moveTo(x, y)
+                        fillPath.moveTo(x, y)
+                        firstX = x
                         penDown = true
                     } else {
                         path.lineTo(x, y)
+                        fillPath.lineTo(x, y)
                     }
+                    lastX = x
                 }
+                if (penDown) {
+                    fillPath.lineTo(lastX, size.height)
+                    fillPath.lineTo(firstX, size.height)
+                    fillPath.close()
+                }
+                drawPath(path = fillPath, color = dynTheme.secondaryAccent.copy(alpha = 0.18f))
                 drawPath(
                     path = path,
                     color = dynTheme.secondaryAccent,

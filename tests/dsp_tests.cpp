@@ -797,26 +797,26 @@ int main() {
         }
         sa.pushFrames(L.data(), R.data(), n);
         auto st = sa.finish();
-        assert(st.nebulaFreqBins == 64 && st.nebulaPanBins == 49);
-        assert(st.nebulaGrid.size() == 64 * 49);
+        assert(st.nebulaFreqBins == 96 && st.nebulaPanBins == 81);
+        assert(st.nebulaGrid.size() == 96 * 81);
 
-        // Find dominant pan column for low rows (row 20..32 -> ~440 Hz), mid rows (34..42 -> ~1.5k), high rows (50..56 -> ~8k)
+        // Find dominant pan column for low rows (~440 Hz), mid rows (~1.5k), high rows (~8k)
         auto peakCol = [&](int rStart, int rEnd) {
             float best = -1.0f; int bestC = -1;
             for (int r = rStart; r <= rEnd; ++r) {
-                for (int c = 0; c < 49; ++c) {
-                    float v = st.nebulaGrid[r * 49 + c];
+                for (int c = 0; c < 81; ++c) {
+                    float v = st.nebulaGrid[r * 81 + c];
                     if (v > best) { best = v; bestC = c; }
                 }
             }
             return bestC;
         };
-        int cLow = peakCol(20, 32);
-        int cMid = peakCol(34, 42);
-        int cHigh = peakCol(50, 56);
-        assert(cLow <= 4);             // Hard Left
-        assert(std::abs(cMid - 24) <= 2); // Center
-        assert(cHigh >= 44);           // Hard Right
+        int cLow = peakCol(34, 48);
+        int cMid = peakCol(50, 62);
+        int cHigh = peakCol(74, 84);
+        assert(cLow <= 6);              // Hard Left
+        assert(std::abs(cMid - 40) <= 3); // Center (bin 40)
+        assert(cHigh >= 74);            // Hard Right
         std::cout << "[Test 32] Stereo Nebula pan cols: 440Hz(L)=" << cLow
                   << " 1.5kHz(C)=" << cMid << " 8kHz(R)=" << cHigh << " OK\n";
     }

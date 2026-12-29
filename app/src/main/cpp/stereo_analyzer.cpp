@@ -59,8 +59,8 @@ void StereoAnalyzer::reset(int32_t sampleRate, int32_t channels, double expected
     points_.clear();
     points_.reserve(kMaxPlotPoints * 2);
 
-    // Nebula Scope: sample ~220 evenly spaced 1024-pt STFT frames across the track
-    nebulaHop_ = std::max<size_t>(kNebulaFftSize / 2, static_cast<size_t>(estSamples / 220.0));
+    // Nebula Scope: sample ~180 evenly spaced 4096-pt STFT frames (10.8 Hz bin spacing @ 44.1 kHz!)
+    nebulaHop_ = std::max<size_t>(kNebulaFftSize / 2, static_cast<size_t>(estSamples / 180.0));
     nebulaSinceLast_ = 0;
     nebulaBufPos_ = 0;
     nebulaBufL_.assign(kNebulaFftSize, 0.0f);
@@ -198,23 +198,90 @@ StereoStats StereoAnalyzer::finish() const {
         }
     }
 
-    // Normalize Nebula frequency x pan heatmap over a 60 dB dynamic range
+    // Fill empty low-frequency log rows via smooth linear interpolation between hit rows
+    // so there are ZERO black horizontal stripes between bass FFT bins.
+    std::vector<double> dense(kNebulaFreqBins * kNebulaPanBins, 0.0);
+    std::vector<bool> rowHasData(kNebulaFreqBins, false);
+    for (int r = 0; r < kNebulaFreqBins; ++r) {
+        double rowSum = 0.0;
+        for (int c = 0; c < kNebulaPanBins; ++c) {
+            double v = nebulaAccum_[r * kNebulaPanBins + c];
+            dense[r * kNebulaPanBins + c] = v;
+            rowSum += v;
+        }
+        rowHasData[r] = (rowSum > 1e-12);
+    }
+    int prevHit = -1;
+    for (int r = 0; r < kNebulaFreqBins; ++r) {
+        if (rowHasData[r]) {
+            if (prevHit >= 0 && r - prevHit > 1) {
+                for (int m = prevHit + 1; m < r; ++m) {
+                    double t = static_cast<double>(m - prevHit) / static_cast<double>(r - prevHit);
+                    for (int c = 0; c < kNebulaPanBins; ++c) {
+                        dense[m * kNebulaPanBins + c] =
+                            dense[prevHit * kNebulaPanBins + c] * (1.0 - t) +
+                            dense[r * kNebulaPanBins + c] * t;
+                    }
+                }
+            }
+            prevHit = r;
+        }
+    }
+    // Extrapolate bottom edge cleanly if row 0 is below the first FFT bin
+    int firstHit = -1;
+    for (int r = 0; r < kNebulaFreqBins; ++r) {
+        if (rowHasData[r]) { firstHit = r; break; }
+    }
+    if (firstHit > 0) {
+        for (int r = 0; r < firstHit; ++r) {
+            double fade = 0.35 + 0.65 * (static_cast<double>(r) / static_cast<double>(firstHit));
+            for (int c = 0; c < kNebulaPanBins; ++c) {
+                dense[r * kNebulaPanBins + c] = dense[firstHit * kNebulaPanBins + c] * fade;
+            }
+        }
+    }
+
+    // Separable [1, 2, 1] / 4 smoothing pass in power domain for a silky luminous nebula glow
+    auto blur1D = [&](const std::vector<double>& src, std::vector<double>& dst, bool horizontal) {
+        dst.assign(kNebulaFreqBins * kNebulaPanBins, 0.0);
+        for (int r = 0; r < kNebulaFreqBins; ++r) {
+            for (int c = 0; c < kNebulaPanBins; ++c) {
+                double acc = 2.0 * src[r * kNebulaPanBins + c];
+                double wSum = 2.0;
+                if (horizontal) {
+                    if (c > 0) { acc += src[r * kNebulaPanBins + (c - 1)]; wSum += 1.0; }
+                    if (c + 1 < kNebulaPanBins) { acc += src[r * kNebulaPanBins + (c + 1)]; wSum += 1.0; }
+                } else {
+                    if (r > 0) { acc += src[(r - 1) * kNebulaPanBins + c]; wSum += 1.0; }
+                    if (r + 1 < kNebulaFreqBins) { acc += src[(r + 1) * kNebulaPanBins + c]; wSum += 1.0; }
+                }
+                dst[r * kNebulaPanBins + c] = acc / wSum;
+            }
+        }
+    };
+    std::vector<double> tmpH, smooth;
+    blur1D(dense, tmpH, true);
+    blur1D(tmpH, smooth, false);
+
+    // Normalize Nebula frequency x pan heatmap over a 56 dB dynamic range
     double maxCell = 0.0;
-    for (double v : nebulaAccum_) {
+    for (double v : smooth) {
         if (v > maxCell) maxCell = v;
     }
     if (maxCell > 1e-12) {
         out.nebulaFreqBins = kNebulaFreqBins;
         out.nebulaPanBins = kNebulaPanBins;
         out.nebulaGrid.resize(kNebulaFreqBins * kNebulaPanBins, 0.0f);
-        const double floorDb = -60.0;
-        for (size_t i = 0; i < nebulaAccum_.size(); ++i) {
-            double v = nebulaAccum_[i];
+        const double floorDb = -56.0;
+        for (size_t i = 0; i < smooth.size(); ++i) {
+            double v = smooth[i];
             if (v <= 1e-15) {
                 out.nebulaGrid[i] = 0.0f;
             } else {
                 double relDb = 10.0 * std::log10(v / maxCell);
-                out.nebulaGrid[i] = static_cast<float>(std::clamp((relDb - floorDb) / (-floorDb), 0.0, 1.0));
+                double norm = std::clamp((relDb - floorDb) / (-floorDb), 0.0, 1.0);
+                // Gentle power lift so delicate ambient stereo tails glow softly
+                out.nebulaGrid[i] = static_cast<float>(std::pow(norm, 0.92));
             }
         }
     }

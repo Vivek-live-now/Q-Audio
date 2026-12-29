@@ -22,10 +22,13 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -300,6 +303,14 @@ fun LoudnessView(
             )
         }
 
+        if (onInspectWave != null) {
+            WaveScopeLauncherCard(
+                result = result,
+                playbackProgress = playbackProgress,
+                onInspectWave = onInspectWave
+            )
+        }
+
         Card(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
@@ -441,54 +452,6 @@ fun LoudnessView(
                         valueColor = if (result.intersampleOvers > 0) QAudioColors.StatusWarning else QAudioColors.LabTeal,
                         glossaryKey = "intersample_overs"
                     )
-                    if (onInspectWave != null) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Zoomable Wave Scope (PCM dots + 4× FIR)",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = QAudioColors.TextSecondary
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            FilterChip(
-                                selected = false,
-                                onClick = { onInspectWave(result.truePeakSec, "True Peak") },
-                                label = { Text("True Peak", fontSize = 10.5.sp) }
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { onInspectWave(result.samplePeakSec, "Sample Peak") },
-                                label = { Text("Sample Peak", fontSize = 10.5.sp) }
-                            )
-                            if (result.firstClipSec >= 0.0) {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onInspectWave(result.firstClipSec, "1st Clip") },
-                                    label = { Text("1st Clip", fontSize = 10.5.sp) }
-                                )
-                            }
-                            if (result.longestClipSec >= 0.0) {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { onInspectWave(result.longestClipSec, "Longest Clip") },
-                                    label = { Text("Longest Clip", fontSize = 10.5.sp) }
-                                )
-                            }
-                            if (result.durationSeconds > 0.0) {
-                                FilterChip(
-                                    selected = false,
-                                    onClick = {
-                                        onInspectWave(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
-                                    },
-                                    label = { Text("Playhead", fontSize = 10.5.sp) }
-                                )
-                            }
-                        }
-                    }
                 }
 
                 HorizontalDivider(
@@ -682,9 +645,10 @@ private fun PsrTimelineCard(
                     style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
                 )
 
-                // Mark global Min PSR point
+                // Mark global Min PSR point (3 s sliding windows span 0 .. duration - 3.0)
                 if (result.hasPsrStats && result.durationSeconds > 0.0) {
-                    val minX = (result.minPsrSec / result.durationSeconds).toFloat().coerceIn(0f, 1f) * size.width
+                    val maxWinStart = (result.durationSeconds - 3.0).coerceAtLeast(1.0)
+                    val minX = (result.minPsrSec / maxWinStart).toFloat().coerceIn(0f, 1f) * size.width
                     val minY = yFor(result.minPsrDb)
                     drawCircle(color = QAudioColors.StatusDanger, radius = 5f, center = Offset(minX, minY))
                 }
@@ -840,8 +804,115 @@ private fun formatTimedMetric(value: String, seconds: Double, showTime: Boolean)
     return if (showTime && seconds >= 0.0) "$value @ ${formatPreciseTime(seconds)}" else value
 }
 
+@Composable
+private fun WaveScopeLauncherCard(
+    result: NativeAnalysisResult,
+    playbackProgress: Float,
+    onInspectWave: (centerSec: Double, label: String) -> Unit
+) {
+    val dynTheme = LocalDynamicLabTheme.current
+    val tpHighlight = result.truePeakDbtp > 0.0f
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(
+            1.dp,
+            if (tpHighlight) QAudioColors.StatusDanger.copy(alpha = 0.38f) else dynTheme.accent.copy(alpha = 0.25f)
+        ),
+        colors = CardDefaults.cardColors(containerColor = dynTheme.cardSurface)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .glossaryTrigger("wave_scope"),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.GraphicEq,
+                        contentDescription = null,
+                        tint = if (tpHighlight) QAudioColors.StatusDanger else dynTheme.accent
+                    )
+                    Column {
+                        Text(
+                            text = "Zoomable Wave Scope ?",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = QAudioColors.TextPrimary
+                        )
+                        Text(
+                            text = "Inspect raw PCM dots + 4× Kaiser FIR curve",
+                            fontSize = 10.sp,
+                            color = QAudioColors.TextSecondary
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                FilterChip(
+                    selected = tpHighlight,
+                    onClick = { onInspectWave(result.truePeakSec, "True Peak") },
+                    label = {
+                        Text(
+                            text = String.format(Locale.US, "True Peak (%+.2f)", result.truePeakDbtp),
+                            fontSize = 10.5.sp
+                        )
+                    }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onInspectWave(result.samplePeakSec, "Sample Peak") },
+                    label = {
+                        Text(
+                            text = String.format(Locale.US, "Sample (%+.2f)", result.samplePeakDbfs),
+                            fontSize = 10.5.sp
+                        )
+                    }
+                )
+                if (result.firstClipSec >= 0.0) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onInspectWave(result.firstClipSec, "1st Clip") },
+                        label = { Text("1st Clip", fontSize = 10.5.sp) }
+                    )
+                }
+                if (result.longestClipSec >= 0.0) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onInspectWave(result.longestClipSec, "Longest Clip") },
+                        label = { Text("Longest Clip", fontSize = 10.5.sp) }
+                    )
+                }
+                if (result.durationSeconds > 0.0) {
+                    FilterChip(
+                        selected = false,
+                        onClick = {
+                            onInspectWave(playbackProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead")
+                        },
+                        label = { Text("Playhead", fontSize = 10.5.sp) }
+                    )
+                }
+            }
+        }
+    }
+}
+
 private fun formatChannelStat(peak: Float, rms: Float, dr: Int, clips: Int): String = buildString {
-    append(String.format(Locale.US, "P %.1f / R %.1f / DR%d", peak, rms, dr))
+    val cleanPeak = if (kotlin.math.abs(peak) < 0.05f) 0f else peak
+    append(String.format(Locale.US, "P %.1f / R %.1f / DR%d", cleanPeak, rms, dr))
     if (clips > 0) {
         append(" / ")
         if (clips >= 1000) {
