@@ -40,6 +40,7 @@ class LiveScopeSnapshot(
     val rtaDb: FloatArray,              // 2049 real FFT magnitude bins in dBFS (0 .. Nyquist)
     val binAmpL: FloatArray,            // 2049 live linear L magnitudes (per-bin HD FLUX Nebula particles)
     val binAmpR: FloatArray,            // 2049 live linear R magnitudes
+    val binCorr: FloatArray,            // 2049 smoothed per-bin L/R phase correlation cos(Δφ) ∈ [-1, +1]
     val correlation: Float,
     val midSideDb: Float,
     val balanceDb: Float,
@@ -91,6 +92,7 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
     private val re = FloatArray(fftSize)
     private val im = FloatArray(fftSize)
     private val rtaSmoothed = FloatArray(halfBins + 1) { -120f }
+    private val corrSmoothed = FloatArray(halfBins + 1) { 1f }
 
     // Reusable MiRA Nebula persistence buffer (96 log rows x 97 pan columns -> silky smooth clouds!)
     private val nebRows = 96
@@ -385,6 +387,7 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
         val rtaOut = FloatArray(halfBins + 1)
         val outAmpL = FloatArray(halfBins + 1)
         val outAmpR = FloatArray(halfBins + 1)
+        val outCorr = FloatArray(halfBins + 1)
         val fpsScale = (60f / targetFps.coerceIn(15, 120)).coerceIn(0.45f, 3.0f)
 
         for (k in 0..halfBins) {
@@ -413,6 +416,14 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
             if (k >= 1) {
                 outAmpL[k] = sqrt(pL).toFloat()
                 outAmpR[k] = sqrt(pR).toFloat()
+                val denom = sqrt(pL * pR)
+                val rawCorr = if (denom > 1e-12) ((xlr * xrr + xli * xri) / denom).toFloat().coerceIn(-1f, 1f) else 1f
+                val prevC = corrSmoothed[k]
+                val nextC = prevC + (rawCorr - prevC) * (0.35f * fpsScale).coerceAtMost(0.85f)
+                corrSmoothed[k] = nextC
+                outCorr[k] = nextC
+            } else {
+                outCorr[0] = 1f
             }
         }
 
@@ -449,6 +460,7 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
             rtaDb = rtaOut,
             binAmpL = outAmpL,
             binAmpR = outAmpR,
+            binCorr = outCorr,
             correlation = corr,
             midSideDb = msDb,
             balanceDb = balDb,
