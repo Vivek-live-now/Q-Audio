@@ -624,7 +624,7 @@ private fun StereoNebulaCard(
                         val freq = (k.toDouble() / halfBins) * nyq
                         if (freq < fMinD) continue
                         val oct = kotlin.math.log2(freq / fMinD)
-                        val tVal = (aL[k] + aR[k]).toDouble() * kotlin.math.pow(10.0, (2.4 * oct) / 20.0)
+                        val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((2.4 * oct) / 20.0)
                         if (tVal > maxTilt) maxTilt = tVal
                     }
                     val floorDb = -36.0
@@ -632,7 +632,7 @@ private fun StereoNebulaCard(
                         val sum = (ampL + ampR).toDouble()
                         if (sum <= 1e-7 || freq < fMinD || freq > nyq) return
                         val oct = kotlin.math.log2(freq / fMinD)
-                        val tVal = sum * kotlin.math.pow(10.0, (2.4 * oct) / 20.0)
+                        val tVal = sum * (10.0).pow((2.4 * oct) / 20.0)
                         val relDb = 20.0 * kotlin.math.log10((tVal / maxTilt).coerceAtLeast(1e-9))
                         val energy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
                         if (energy <= 0.10f) return
@@ -804,7 +804,7 @@ private fun StereoNebulaCard(
                             val freq = (k.toDouble() / halfBins) * nyq
                             if (freq < fMinD) continue
                             val oct = kotlin.math.log2(freq / fMinD)
-                            val tVal = (aL[k] + aR[k]).toDouble() * kotlin.math.pow(10.0, (2.4 * oct) / 20.0)
+                            val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((2.4 * oct) / 20.0)
                             if (tVal > maxTilt) maxTilt = tVal
                         }
                         val floorDb = -34.0
@@ -812,7 +812,7 @@ private fun StereoNebulaCard(
                             val sum = (ampL + ampR).toDouble()
                             if (sum <= 1e-7 || freq < fMinD || freq > nyq) return
                             val oct = kotlin.math.log2(freq / fMinD)
-                            val tVal = sum * kotlin.math.pow(10.0, (2.4 * oct) / 20.0)
+                            val tVal = sum * (10.0).pow((2.4 * oct) / 20.0)
                             val relDb = 20.0 * kotlin.math.log10((tVal / maxTilt).coerceAtLeast(1e-9))
                             val energy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
                             if (energy <= 0.12f) return
