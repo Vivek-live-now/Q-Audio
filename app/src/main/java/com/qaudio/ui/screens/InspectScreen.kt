@@ -143,6 +143,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
     val settings by viewModel.settings.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     val playbackProgress by viewModel.playbackProgress.collectAsState()
+    val liveSnapshot by viewModel.liveSnapshot.collectAsState()
     val waveScopeState by viewModel.waveScopeState.collectAsState()
     val nullTestState by viewModel.nullTestState.collectAsState()
     val batchScanState by viewModel.batchScanState.collectAsState()
@@ -374,7 +375,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         dbFloor = settings.dbFloor,
                         playbackProgress = playbackProgress,
                         isPlaying = isPlaying,
-                        isFullScreen = true
+                        isFullScreen = true,
+                        liveSnapshot = liveSnapshot
                     )
                     2 -> LoudnessView(
                         result = success.result,
@@ -389,6 +391,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         playbackProgress = playbackProgress,
                         isPlaying = isPlaying,
                         isFullScreen = true,
+                        liveSnapshot = liveSnapshot,
                         onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                     )
                     else -> Column(
@@ -903,7 +906,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                         result = state.result,
                                         dbFloor = settings.dbFloor,
                                         playbackProgress = playbackProgress,
-                                        isPlaying = isPlaying
+                                        isPlaying = isPlaying,
+                                        liveSnapshot = liveSnapshot
                                     )
                                     FrequencyBandSummaryCard(
                                         result = state.result,
@@ -923,6 +927,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     result = state.result,
                                     playbackProgress = playbackProgress,
                                     isPlaying = isPlaying,
+                                    liveSnapshot = liveSnapshot,
                                     onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
                                 )
                                 else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -993,6 +998,20 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                 viewModel.updateSettings(context) { it.copy(channelMode = mode) }
                             },
                             label = { Text(label) }
+                        )
+                    }
+                }
+
+                Text("Live Refresh Rate (FPS)", style = MaterialTheme.typography.labelMedium, color = QAudioColors.TextSecondary)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(15, 30, 60, 90, 120).forEach { fps ->
+                        FilterChip(
+                            selected = settings.liveFps == fps,
+                            onClick = { viewModel.updateSettings(context) { it.copy(liveFps = fps) } },
+                            label = { Text("$fps FPS", maxLines = 1, softWrap = false) }
                         )
                     }
                 }
@@ -1164,6 +1183,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
         result = (uiState as? InspectUiState.Success)?.result,
         playbackProgress = playbackProgress,
         isPlaying = isPlaying,
+        liveSnapshot = liveSnapshot,
         onJumpTo = { sec, lbl, silent -> viewModel.inspectWaveAt(context, sec, lbl, silent = silent) },
         onDismiss = { viewModel.clearWaveScope() }
     )

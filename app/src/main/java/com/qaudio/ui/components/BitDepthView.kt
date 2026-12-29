@@ -52,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.qaudio.audio.LiveScopeSnapshot
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.ui.theme.LocalDynamicLabTheme
 import com.qaudio.ui.theme.MonoReadoutStyle
@@ -195,9 +196,14 @@ fun SpectrumRtaView(
     playbackProgress: Float = 0f,
     isPlaying: Boolean = false,
     isFullScreen: Boolean = false,
+    liveSnapshot: LiveScopeSnapshot? = null,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
+    var pinkTilt by remember { mutableStateOf(false) }
+    var zoomedDb by remember { mutableStateOf(false) }
+    val effFloor = if (zoomedDb) -96f else dbFloor
+    val effCeil = if (zoomedDb) -12f else 0f
     val containerMod = if (isFullScreen) {
         modifier.fillMaxSize()
     } else {
@@ -208,9 +214,10 @@ fun SpectrumRtaView(
     }
 
     var scrubFraction by remember(result) { mutableStateOf<Float?>(null) }
-    val hasLiveRta = (isPlaying || playbackProgress > 0.001f) &&
+    val hasRealtimeRta = isPlaying && liveSnapshot != null && liveSnapshot.rtaDb.isNotEmpty()
+    val hasLiveRta = hasRealtimeRta || ((isPlaying || playbackProgress > 0.001f) &&
         result.timeColumns > 0 && result.freqBins > 0 &&
-        result.spectrogramDb.size >= result.timeColumns * result.freqBins
+        result.spectrogramDb.size >= result.timeColumns * result.freqBins)
     val livePosF = if (hasLiveRta) {
         playbackProgress.coerceIn(0f, 1f) * (result.timeColumns - 1).coerceAtLeast(1)
     } else 0f
@@ -261,6 +268,26 @@ fun SpectrumRtaView(
                         Text("Live", fontSize = 10.sp, color = Color.White)
                     }
                 }
+                Text(
+                    text = if (pinkTilt) "+3dB" else "Flat",
+                    fontSize = 9.sp,
+                    color = if (pinkTilt) dynTheme.accent else QAudioColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (pinkTilt) dynTheme.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
+                        .clickable { pinkTilt = !pinkTilt }
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                )
+                Text(
+                    text = if (zoomedDb) "Zoom" else "Full",
+                    fontSize = 9.sp,
+                    color = if (zoomedDb) dynTheme.accent else QAudioColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(if (zoomedDb) dynTheme.accent.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.06f))
+                        .clickable { zoomedDb = !zoomedDb }
+                        .padding(horizontal = 5.dp, vertical = 2.dp)
+                )
                 Text("?", fontSize = 11.sp, color = QAudioColors.TextSecondary)
             }
 
@@ -322,10 +349,10 @@ fun SpectrumRtaView(
                 horizontalAlignment = Alignment.End
             ) {
                 val steps = 6
-                val floorInt = dbFloor.roundToInt()
                 for (i in 0..steps) {
+                    val v = effCeil - ((effCeil - effFloor) * i) / steps
                     Text(
-                        text = "${(floorInt * i) / steps}",
+                        text = "${v.roundToInt()}",
                         color = QAudioColors.TextSecondary,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace
@@ -362,11 +389,15 @@ fun SpectrumRtaView(
                 val mean = result.meanSpectrumDb
                 if (peak.isEmpty()) return@Canvas
 
-                val range = (0f - dbFloor).coerceAtLeast(10f)
+                val range = (effCeil - effFloor).coerceAtLeast(10f)
                 val maxF = result.maxFreqHz.coerceAtLeast(1000f)
                 val fMin = 20f.coerceAtMost(maxF * 0.5f)
                 val logRatio = ln((maxF / fMin).toDouble()).coerceAtLeast(1e-6)
                 val columns = 240
+                fun tiltOffsetDb(freqHz: Float): Float = if (!pinkTilt) 0f else {
+                    val oct = (ln((freqHz.coerceAtLeast(20f) / 1000f).toDouble()) / ln(2.0)).toFloat()
+                    (oct * 3.0f).coerceIn(-12f, 15f)
+                }
 
                 val rainbowColors = listOf(
                     Color(0xFFE6192E), // sub-bass crimson
@@ -458,8 +489,8 @@ fun SpectrumRtaView(
                     val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
                     val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
                     val x = t * size.width
-                    val pNorm = ((sampleSliceDb(peak, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
-                    val mNorm = ((sampleSliceDb(mean, loHz, hiHz) - dbFloor) / range).coerceIn(0f, 1f)
+                    val pNorm = ((sampleSliceDb(peak, loHz, hiHz) + tiltOffsetDb((loHz + hiHz) * 0.5f) - effFloor) / range).coerceIn(0f, 1f)
+                    val mNorm = ((sampleSliceDb(mean, loHz, hiHz) + tiltOffsetDb((loHz + hiHz) * 0.5f) - effFloor) / range).coerceIn(0f, 1f)
                     val py = size.height * (1f - pNorm)
                     val my = size.height * (1f - mNorm)
                     if (col == 0) {
@@ -482,45 +513,75 @@ fun SpectrumRtaView(
                     drawPath(peakFill, brush = rainbowSoft)
                     drawPath(peakLine, color = Color.White.copy(alpha = 0.28f), style = Stroke(width = 1.6f))
 
-                    val bins = result.freqBins
-                    val base0 = liveCol0 * bins
-                    val base1 = liveCol1 * bins
                     val liveLine = Path()
                     val liveFill = Path()
                     liveFill.moveTo(0f, size.height)
-                    for (col in 0..columns) {
-                        val t = col.toFloat() / columns
-                        val tNext = ((col + 1).toFloat() / columns).coerceAtMost(1f)
-                        val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
-                        val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
-                        val fPos0 = (loHz / maxF) * (bins - 1)
-                        val fPos1 = (hiHz / maxF) * (bins - 1)
-                        val bestDb = if (fPos1 - fPos0 <= 1.5f) {
-                            val midPos = ((fPos0 + fPos1) * 0.5f).coerceIn(0f, (bins - 1).coerceAtLeast(0).toFloat())
-                            val b0 = midPos.toInt().coerceIn(0, (bins - 1).coerceAtLeast(0))
-                            val b1 = (b0 + 1).coerceAtMost((bins - 1).coerceAtLeast(0))
-                            val bf = midPos - b0
-                            val v0 = result.spectrogramDb[base0 + b0] +
-                                (result.spectrogramDb[base1 + b0] - result.spectrogramDb[base0 + b0]) * liveLerpT
-                            val v1 = result.spectrogramDb[base0 + b1] +
-                                (result.spectrogramDb[base1 + b1] - result.spectrogramDb[base0 + b1]) * liveLerpT
-                            v0 + (v1 - v0) * bf
-                        } else {
-                            val i0 = fPos0.toInt().coerceIn(0, bins - 1)
-                            val i1 = fPos1.toInt().coerceIn(i0, bins - 1)
-                            var mDb = dbFloor
-                            for (b in i0..i1) {
-                                val v = result.spectrogramDb[base0 + b] +
-                                    (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
-                                if (v > mDb) mDb = v
+                    if (hasRealtimeRta && liveSnapshot != null) {
+                        val liveArr = liveSnapshot.rtaDb
+                        val liveMaxF = (liveSnapshot.sampleRate * 0.5f).coerceAtLeast(1000f)
+                        for (col in 0..columns) {
+                            val t = col.toFloat() / columns
+                            val tNext = ((col + 1).toFloat() / columns).coerceAtMost(1f)
+                            val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
+                            val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
+                            val fPos0 = (loHz / liveMaxF) * (liveArr.lastIndex)
+                            val fPos1 = (hiHz / liveMaxF) * (liveArr.lastIndex)
+                            val rawDb = if (fPos1 - fPos0 <= 1.5f) {
+                                val mp = ((fPos0 + fPos1) * 0.5f).coerceIn(0f, liveArr.lastIndex.toFloat())
+                                val i0 = mp.toInt().coerceIn(0, liveArr.lastIndex)
+                                val i1 = (i0 + 1).coerceAtMost(liveArr.lastIndex)
+                                liveArr[i0] + (liveArr[i1] - liveArr[i0]) * (mp - i0)
+                            } else {
+                                val i0 = fPos0.toInt().coerceIn(0, liveArr.lastIndex)
+                                val i1 = fPos1.toInt().coerceIn(i0, liveArr.lastIndex)
+                                var mDb = -120f
+                                for (k in i0..i1) if (liveArr[k] > mDb) mDb = liveArr[k]
+                                mDb
                             }
-                            mDb
+                            val x = t * size.width
+                            val lNorm = ((rawDb + tiltOffsetDb((loHz + hiHz) * 0.5f) - effFloor) / range).coerceIn(0f, 1f)
+                            val ly = size.height * (1f - lNorm)
+                            if (col == 0) liveLine.moveTo(x, ly) else liveLine.lineTo(x, ly)
+                            liveFill.lineTo(x, ly)
                         }
-                        val x = t * size.width
-                        val lNorm = ((bestDb - dbFloor) / range).coerceIn(0f, 1f)
-                        val ly = size.height * (1f - lNorm)
-                        if (col == 0) liveLine.moveTo(x, ly) else liveLine.lineTo(x, ly)
-                        liveFill.lineTo(x, ly)
+                    } else {
+                        val bins = result.freqBins
+                        val base0 = liveCol0 * bins
+                        val base1 = liveCol1 * bins
+                        for (col in 0..columns) {
+                            val t = col.toFloat() / columns
+                            val tNext = ((col + 1).toFloat() / columns).coerceAtMost(1f)
+                            val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
+                            val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
+                            val fPos0 = (loHz / maxF) * (bins - 1)
+                            val fPos1 = (hiHz / maxF) * (bins - 1)
+                            val bestDb = if (fPos1 - fPos0 <= 1.5f) {
+                                val midPos = ((fPos0 + fPos1) * 0.5f).coerceIn(0f, (bins - 1).coerceAtLeast(0).toFloat())
+                                val b0 = midPos.toInt().coerceIn(0, (bins - 1).coerceAtLeast(0))
+                                val b1 = (b0 + 1).coerceAtMost((bins - 1).coerceAtLeast(0))
+                                val bf = midPos - b0
+                                val v0 = result.spectrogramDb[base0 + b0] +
+                                    (result.spectrogramDb[base1 + b0] - result.spectrogramDb[base0 + b0]) * liveLerpT
+                                val v1 = result.spectrogramDb[base0 + b1] +
+                                    (result.spectrogramDb[base1 + b1] - result.spectrogramDb[base0 + b1]) * liveLerpT
+                                v0 + (v1 - v0) * bf
+                            } else {
+                                val i0 = fPos0.toInt().coerceIn(0, bins - 1)
+                                val i1 = fPos1.toInt().coerceIn(i0, bins - 1)
+                                var mDb = dbFloor
+                                for (b in i0..i1) {
+                                    val v = result.spectrogramDb[base0 + b] +
+                                        (result.spectrogramDb[base1 + b] - result.spectrogramDb[base0 + b]) * liveLerpT
+                                    if (v > mDb) mDb = v
+                                }
+                                mDb
+                            }
+                            val x = t * size.width
+                            val lNorm = ((bestDb + tiltOffsetDb((loHz + hiHz) * 0.5f) - effFloor) / range).coerceIn(0f, 1f)
+                            val ly = size.height * (1f - lNorm)
+                            if (col == 0) liveLine.moveTo(x, ly) else liveLine.lineTo(x, ly)
+                            liveFill.lineTo(x, ly)
+                        }
                     }
                     liveFill.lineTo(size.width, size.height)
                     liveFill.close()
@@ -572,8 +633,8 @@ fun SpectrumRtaView(
         androidx.compose.foundation.layout.BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(16.dp)
-                .padding(start = 36.dp, top = 3.dp)
+                .height(22.dp)
+                .padding(start = 36.dp, top = 4.dp, bottom = 2.dp)
         ) {
             val maxF = result.maxFreqHz.coerceAtLeast(1000f)
             val fMin = 20f.coerceAtMost(maxF * 0.5f)

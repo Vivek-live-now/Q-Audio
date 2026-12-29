@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.qaudio.audio.LiveScopeSnapshot
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.ui.WaveScopeUiState
 import com.qaudio.ui.theme.LocalDynamicLabTheme
@@ -69,6 +70,7 @@ fun WaveScopeDialog(
     result: NativeAnalysisResult?,
     playbackProgress: Float,
     isPlaying: Boolean = false,
+    liveSnapshot: LiveScopeSnapshot? = null,
     onJumpTo: (centerSec: Double, label: String, silent: Boolean) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -77,15 +79,16 @@ fun WaveScopeDialog(
     var followLive by remember { mutableStateOf(false) }
     val latestProgress by rememberUpdatedState(playbackProgress)
     val latestJump by rememberUpdatedState(onJumpTo)
+    val useRealtimeRing = followLive && isPlaying && liveSnapshot != null
 
     val currentLabel = when (state) {
         is WaveScopeUiState.Ready -> state.label
         is WaveScopeUiState.Loading -> state.label
         else -> ""
     }
-    // Fixed stale-closure bug: reads latestProgress every cycle & updates silently without spinner flash!
-    LaunchedEffect(followLive, isPlaying, currentLabel, result) {
-        if (followLive && isPlaying && currentLabel == "Playhead" && result != null && result.durationSeconds > 0.0) {
+    // Only fall back to silent FFmpeg re-seek when LiveAudioEngine PCM ring isn't active
+    LaunchedEffect(followLive, isPlaying, currentLabel, result, useRealtimeRing) {
+        if (followLive && isPlaying && !useRealtimeRing && currentLabel == "Playhead" && result != null && result.durationSeconds > 0.0) {
             while (true) {
                 latestJump(latestProgress.coerceIn(0f, 1f) * result.durationSeconds, "Playhead", true)
                 kotlinx.coroutines.delay(140L)
@@ -233,8 +236,9 @@ fun WaveScopeDialog(
                         panCenter = 0.5f
                     }
 
-                    val raw = win.rawSamples
-                    val fir = win.reconstructed4x
+                    val raw = if (useRealtimeRing && liveSnapshot != null) liveSnapshot.waveRaw else win.rawSamples
+                    val fir = if (useRealtimeRing) FloatArray(0) else win.reconstructed4x
+                    val effSr = if (useRealtimeRing && liveSnapshot != null) liveSnapshot.sampleRate else win.sampleRate
                     val rawPeak = remember(raw) { raw.maxOfOrNull { abs(it) } ?: 0f }
                     val firPeak = remember(fir) { fir.maxOfOrNull { abs(it) } ?: 0f }
                     val rawPeakDb = if (rawPeak > 1e-6f) 20f * log10(rawPeak) else -120f
@@ -309,6 +313,25 @@ fun WaveScopeDialog(
                             drawLine(QAudioColors.StatusDanger.copy(alpha = 0.55f), Offset(0f, pos1Y), Offset(size.width, pos1Y), strokeWidth = 1.5f, pathEffect = dash)
                             drawLine(QAudioColors.StatusDanger.copy(alpha = 0.55f), Offset(0f, neg1Y), Offset(size.width, neg1Y), strokeWidth = 1.5f, pathEffect = dash)
 
+                            // Live zero-latency curve connecting consecutive real PCM samples when in LIVE oscilloscope mode
+                            if (useRealtimeRing && raw.size >= 2) {
+                                val oscPath = Path()
+                                val iStart = startSmp.toInt().coerceIn(0, totalSmp - 1)
+                                val iEnd = (endSmp.toInt() + 1).coerceIn(iStart, totalSmp - 1)
+                                var started = false
+                                for (k in iStart..iEnd) {
+                                    val pt = Offset(xFor(k.toFloat()), yFor(raw[k]))
+                                    if (!started) {
+                                        oscPath.moveTo(pt.x, pt.y)
+                                        started = true
+                                    } else {
+                                        oscPath.lineTo(pt.x, pt.y)
+                                    }
+                                }
+                                drawPath(oscPath, color = dynTheme.accent.copy(alpha = 0.25f), style = Stroke(width = 7f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                                drawPath(oscPath, color = dynTheme.accent, style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                            }
+
                             // 4x Kaiser FIR reconstructed curve (exact phase positions k + 0.125 + p*0.25)
                             if (showCurve && fir.size >= 4) {
                                 val firPath = Path()
@@ -379,7 +402,7 @@ fun WaveScopeDialog(
                     }
 
                     // Bottom telemetry bar
-                    val visibleMs = ((raw.size / zoom) / win.sampleRate.coerceAtLeast(1).toFloat()) * 1000f
+                    val visibleMs = ((raw.size / zoom) / effSr.coerceAtLeast(1).toFloat()) * 1000f
                     Card(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),

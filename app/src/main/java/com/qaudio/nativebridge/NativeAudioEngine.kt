@@ -316,6 +316,12 @@ object NativeAudioEngine {
         windowSamples: Int = 256,
         channelMode: Int = 0
     ): NativeWaveWindow
+
+    // v2.0.0: Real-time stereo float PCM streaming decoder for 60/120 FPS live scopes
+    external fun liveOpenFd(fd: Int): LongArray
+    external fun liveReadPcm(outStereo: FloatArray, maxFrames: Int): Int
+    external fun liveSeekMs(targetMs: Long): Boolean
+    external fun liveClose()
 }
 
 class NativeWaveWindow(

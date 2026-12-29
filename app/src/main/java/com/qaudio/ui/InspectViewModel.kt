@@ -14,6 +14,8 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.qaudio.audio.DiffAudioPlayer
+import com.qaudio.audio.LiveAudioEngine
+import com.qaudio.audio.LiveScopeSnapshot
 import com.qaudio.audio.NullListenMode
 import com.qaudio.nativebridge.ForensicVerdict
 import com.qaudio.nativebridge.NativeAnalysisResult
@@ -137,7 +139,8 @@ data class LabSettings(
     val channelMode: Int = 0, // 0 = Mono (L+R), 1 = Ch 1 (Left), 2 = Ch 2 (Right)
     val dbFloor: Float = -120f,
     val palette: SpectrogramPalette = SpectrogramPalette.STANDARD_BLUE,
-    val adaptiveTheme: Boolean = true
+    val adaptiveTheme: Boolean = true,
+    val liveFps: Int = 60
 )
 
 private data class TrackTagInfo(
@@ -183,6 +186,10 @@ class InspectViewModel : ViewModel() {
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     private val diffPlayer = DiffAudioPlayer(viewModelScope)
+    private val liveEngine = LiveAudioEngine(viewModelScope)
+    val liveSnapshot: StateFlow<LiveScopeSnapshot?> = liveEngine.liveSnapshot
+    private var usingLiveEngine: Boolean = false
+    private var liveBridgeJob: Job? = null
     val diffIsPlaying: StateFlow<Boolean> = diffPlayer.isPlaying
     val diffProgress: StateFlow<Float> = diffPlayer.progress
     val diffBoostDb: StateFlow<Float> = diffPlayer.boostDb
@@ -361,7 +368,37 @@ class InspectViewModel : ViewModel() {
         }
     }
 
+    private fun ensureLiveEngine(context: Context): Boolean {
+        val uri = lastUri ?: return false
+        liveEngine.targetFps = _settings.value.liveFps
+        if (usingLiveEngine && liveEngine.isReady()) return true
+        val ok = liveEngine.load(context, uri)
+        if (ok) {
+            usingLiveEngine = true
+            mediaPlayer?.release()
+            mediaPlayer = null
+            liveBridgeJob?.cancel()
+            liveBridgeJob = viewModelScope.launch {
+                launch {
+                    liveEngine.isPlaying.collect { playing ->
+                        if (usingLiveEngine) _isPlaying.value = playing
+                    }
+                }
+                launch {
+                    liveEngine.progress.collect { prog ->
+                        if (usingLiveEngine) _playbackProgress.value = prog
+                    }
+                }
+            }
+        }
+        return ok
+    }
+
     fun togglePlayPause(context: Context) {
+        if (ensureLiveEngine(context)) {
+            liveEngine.togglePlayPause()
+            return
+        }
         val player = ensurePlayer(context) ?: return
         if (player.isPlaying || resumeAfterSeek) {
             seekFallbackJob?.cancel()
@@ -391,6 +428,12 @@ class InspectViewModel : ViewModel() {
     }
 
     fun stopAudioPlayback() {
+        if (usingLiveEngine) {
+            liveEngine.stop()
+            _isPlaying.value = false
+            _playbackProgress.value = 0f
+            return
+        }
         seekFallbackJob?.cancel()
         seekFallbackJob = null
         isSeeking = false
@@ -411,6 +454,10 @@ class InspectViewModel : ViewModel() {
     fun seekToFraction(context: Context, fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
         _playbackProgress.value = clamped
+        if (ensureLiveEngine(context)) {
+            liveEngine.seekFraction(clamped)
+            return
+        }
         val player = ensurePlayer(context) ?: return
         val dur = player.duration
         if (dur <= 0) return
@@ -437,12 +484,19 @@ class InspectViewModel : ViewModel() {
                 if (!isSeeking && player != null && player.isPlaying && player.duration > 0) {
                     _playbackProgress.value = (player.currentPosition.toFloat() / player.duration).coerceIn(0f, 1f)
                 }
-                delay(16L)
+                val fps = _settings.value.liveFps.coerceIn(15, 120)
+                delay((1000L / fps).coerceAtLeast(8L))
             }
         }
     }
 
     private fun stopPlayback() {
+        if (usingLiveEngine) {
+            liveBridgeJob?.cancel()
+            liveBridgeJob = null
+            liveEngine.release()
+            usingLiveEngine = false
+        }
         seekFallbackJob?.cancel()
         seekFallbackJob = null
         isSeeking = false
@@ -459,6 +513,7 @@ class InspectViewModel : ViewModel() {
         val old = _settings.value
         val updated = transform(old)
         _settings.value = updated
+        liveEngine.targetFps = updated.liveFps.coerceIn(15, 120)
         val uri = lastUri
         if (uri != null && (
                 old.fftSize != updated.fftSize ||

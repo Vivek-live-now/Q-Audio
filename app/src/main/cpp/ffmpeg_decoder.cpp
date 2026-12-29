@@ -1036,4 +1036,199 @@ WaveWindowData FfmpegDecoder::extractWaveWindowFromFd(
     return out;
 }
 
+LivePcmDecoder::~LivePcmDecoder() {
+    close();
+}
+
+void LivePcmDecoder::close() {
+    auto* frame = static_cast<AVFrame*>(frame_);
+    auto* pkt = static_cast<AVPacket*>(pkt_);
+    auto* codecCtx = static_cast<AVCodecContext*>(codecCtx_);
+    auto* fmtCtx = static_cast<AVFormatContext*>(fmtCtx_);
+    auto* avioCtx = static_cast<AVIOContext*>(avioCtx_);
+
+    if (frame) av_frame_free(&frame);
+    if (pkt) av_packet_free(&pkt);
+    if (codecCtx) avcodec_free_context(&codecCtx);
+    if (fmtCtx) avformat_close_input(&fmtCtx);
+    if (avioCtx) {
+        if (avioCtx->opaque) {
+            delete static_cast<FdContext*>(avioCtx->opaque);
+            avioCtx->opaque = nullptr;
+        }
+        av_freep(&avioCtx->buffer);
+        avio_context_free(&avioCtx);
+    }
+    if (fd_ >= 0) {
+        ::close(fd_);
+        fd_ = -1;
+    }
+    frame_ = nullptr;
+    pkt_ = nullptr;
+    codecCtx_ = nullptr;
+    fmtCtx_ = nullptr;
+    avioCtx_ = nullptr;
+    streamIdx_ = -1;
+    frameReadPos_ = 0;
+    hasPendingFrame_ = false;
+    eof_ = false;
+}
+
+bool LivePcmDecoder::openFd(int dupFd, int32_t& outSampleRate, int32_t& outChannels, int64_t& outDurationMs) {
+    close();
+    if (dupFd < 0) return false;
+    fd_ = dupFd;
+    ::lseek(fd_, 0, SEEK_SET);
+
+    auto* fdCtx = new FdContext{fd_};
+    auto* avioBuf = static_cast<unsigned char*>(av_malloc(kAvioBufSize));
+    if (!avioBuf) {
+        delete fdCtx;
+        close();
+        return false;
+    }
+    auto* avioCtx = avio_alloc_context(
+        avioBuf, kAvioBufSize, 0, fdCtx, readFdPacket, nullptr, seekFdPacket
+    );
+    auto* fmtCtx = avformat_alloc_context();
+    if (!avioCtx || !fmtCtx) {
+        if (avioCtx) {
+            av_freep(&avioCtx->buffer);
+            avio_context_free(&avioCtx);
+        } else {
+            av_free(avioBuf);
+        }
+        delete fdCtx;
+        if (fmtCtx) avformat_free_context(fmtCtx);
+        ::close(fd_);
+        fd_ = -1;
+        return false;
+    }
+    avioCtx_ = avioCtx;
+    fmtCtx_ = fmtCtx;
+    fmtCtx->pb = avioCtx;
+    fmtCtx->flags |= AVFMT_FLAG_CUSTOM_IO;
+
+    if (avformat_open_input(&fmtCtx, nullptr, nullptr, nullptr) < 0) {
+        fmtCtx_ = nullptr;
+        close();
+        return false;
+    }
+    fmtCtx_ = fmtCtx;
+    if (avformat_find_stream_info(fmtCtx, nullptr) < 0) {
+        close();
+        return false;
+    }
+
+    const AVCodec* codec = nullptr;
+    streamIdx_ = av_find_best_stream(fmtCtx, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
+    if (streamIdx_ < 0 || !codec) {
+        close();
+        return false;
+    }
+
+    auto* codecCtx = avcodec_alloc_context3(codec);
+    if (!codecCtx || avcodec_parameters_to_context(codecCtx, fmtCtx->streams[streamIdx_]->codecpar) < 0 ||
+        avcodec_open2(codecCtx, codec, nullptr) < 0) {
+        if (codecCtx) avcodec_free_context(&codecCtx);
+        close();
+        return false;
+    }
+    codecCtx_ = codecCtx;
+    pkt_ = av_packet_alloc();
+    frame_ = av_frame_alloc();
+    sampleRate_ = std::max(8000, codecCtx->sample_rate);
+    channels_ = std::max(1, codecCtx->ch_layout.nb_channels);
+
+    double durSec = 0.0;
+    const AVStream* st = fmtCtx->streams[streamIdx_];
+    if (st->duration != AV_NOPTS_VALUE && st->time_base.num > 0 && st->time_base.den > 0) {
+        durSec = static_cast<double>(st->duration) * av_q2d(st->time_base);
+    } else if (fmtCtx->duration > 0) {
+        durSec = static_cast<double>(fmtCtx->duration) / static_cast<double>(AV_TIME_BASE);
+    }
+    outSampleRate = sampleRate_;
+    outChannels = channels_;
+    outDurationMs = static_cast<int64_t>(std::max(0.0, durSec * 1000.0));
+    return true;
+}
+
+bool LivePcmDecoder::seekMs(int64_t targetMs) {
+    auto* fmtCtx = static_cast<AVFormatContext*>(fmtCtx_);
+    auto* codecCtx = static_cast<AVCodecContext*>(codecCtx_);
+    auto* frame = static_cast<AVFrame*>(frame_);
+    if (!fmtCtx || !codecCtx || streamIdx_ < 0) return false;
+
+    const int64_t safeMs = std::max<int64_t>(0, targetMs);
+    const AVRational tb = fmtCtx->streams[streamIdx_]->time_base;
+    int64_t seekTs = (tb.num > 0 && tb.den > 0)
+        ? av_rescale_q(safeMs * 1000LL, AV_TIME_BASE_Q, tb)
+        : 0;
+    if (av_seek_frame(fmtCtx, streamIdx_, seekTs, AVSEEK_FLAG_BACKWARD) < 0) {
+        return false;
+    }
+    avcodec_flush_buffers(codecCtx);
+    if (frame) av_frame_unref(frame);
+    frameReadPos_ = 0;
+    hasPendingFrame_ = false;
+    eof_ = false;
+    return true;
+}
+
+int32_t LivePcmDecoder::readInterleavedStereo(float* outBuf, int32_t maxFrames) {
+    auto* fmtCtx = static_cast<AVFormatContext*>(fmtCtx_);
+    auto* codecCtx = static_cast<AVCodecContext*>(codecCtx_);
+    auto* pkt = static_cast<AVPacket*>(pkt_);
+    auto* frame = static_cast<AVFrame*>(frame_);
+    if (!fmtCtx || !codecCtx || !pkt || !frame || !outBuf || maxFrames <= 0 || eof_) {
+        return 0;
+    }
+
+    int32_t written = 0;
+    while (written < maxFrames) {
+        if (hasPendingFrame_) {
+            const int chCount = std::max(1, frame->ch_layout.nb_channels);
+            while (frameReadPos_ < frame->nb_samples && written < maxFrames) {
+                float l = readSampleAsFloat(frame, 0, frameReadPos_);
+                float r = (chCount >= 2) ? readSampleAsFloat(frame, 1, frameReadPos_) : l;
+                outBuf[written * 2] = l;
+                outBuf[written * 2 + 1] = r;
+                written++;
+                frameReadPos_++;
+            }
+            if (frameReadPos_ >= frame->nb_samples) {
+                av_frame_unref(frame);
+                hasPendingFrame_ = false;
+                frameReadPos_ = 0;
+            }
+            if (written >= maxFrames) break;
+        }
+
+        int recv = avcodec_receive_frame(codecCtx, frame);
+        if (recv == 0) {
+            hasPendingFrame_ = true;
+            frameReadPos_ = 0;
+            continue;
+        }
+
+        if (av_read_frame(fmtCtx, pkt) >= 0) {
+            if (pkt->stream_index == streamIdx_) {
+                avcodec_send_packet(codecCtx, pkt);
+            }
+            av_packet_unref(pkt);
+        } else {
+            // Drain decoder
+            avcodec_send_packet(codecCtx, nullptr);
+            if (avcodec_receive_frame(codecCtx, frame) == 0) {
+                hasPendingFrame_ = true;
+                frameReadPos_ = 0;
+            } else {
+                eof_ = true;
+                break;
+            }
+        }
+    }
+    return written;
+}
+
 } // namespace qaudio

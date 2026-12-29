@@ -53,4 +53,33 @@ public:
     ) const;
 };
 
+// Lightweight real-time stereo float PCM streaming decoder for live 60/120 FPS scopes.
+class LivePcmDecoder {
+public:
+    LivePcmDecoder() = default;
+    ~LivePcmDecoder();
+
+    LivePcmDecoder(const LivePcmDecoder&) = delete;
+    LivePcmDecoder& operator=(const LivePcmDecoder&) = delete;
+
+    bool openFd(int dupFd, int32_t& outSampleRate, int32_t& outChannels, int64_t& outDurationMs);
+    int32_t readInterleavedStereo(float* outBuf, int32_t maxFrames);
+    bool seekMs(int64_t targetMs);
+    void close();
+
+private:
+    int fd_ = -1;
+    void* avioCtx_ = nullptr;
+    void* fmtCtx_ = nullptr;
+    void* codecCtx_ = nullptr;
+    void* pkt_ = nullptr;
+    void* frame_ = nullptr;
+    int streamIdx_ = -1;
+    int32_t sampleRate_ = 48000;
+    int32_t channels_ = 2;
+    int frameReadPos_ = 0;
+    bool hasPendingFrame_ = false;
+    bool eof_ = false;
+};
+
 } // namespace qaudio

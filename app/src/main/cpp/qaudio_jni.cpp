@@ -5,7 +5,10 @@
 #include "fft_engine.h"
 #include "ffmpeg_decoder.h"
 
+#include <algorithm>
+#include <mutex>
 #include <string>
+#include <unistd.h>
 
 extern "C" JNIEXPORT jobject JNICALL
 Java_com_qaudio_nativebridge_NativeAudioEngine_analyzeFd(
@@ -445,4 +448,70 @@ Java_com_qaudio_nativebridge_NativeAudioEngine_extractWaveWindowFd(
         toFloatArray(w.rawSamples),
         toFloatArray(w.reconstructed4x)
     );
+}
+
+namespace {
+std::mutex gLiveMutex;
+qaudio::LivePcmDecoder gLiveDecoder;
+} // namespace
+
+extern "C" JNIEXPORT jlongArray JNICALL
+Java_com_qaudio_nativebridge_NativeAudioEngine_liveOpenFd(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jint fd
+) {
+    std::lock_guard<std::mutex> lock(gLiveMutex);
+    int dupFd = (fd >= 0) ? ::dup(fd) : -1;
+    int32_t sr = 0;
+    int32_t ch = 0;
+    int64_t durMs = 0;
+    jlong vals[3] = {0, 0, 0};
+    if (dupFd >= 0 && gLiveDecoder.openFd(dupFd, sr, ch, durMs)) {
+        vals[0] = sr;
+        vals[1] = ch;
+        vals[2] = durMs;
+    }
+    jlongArray arr = env->NewLongArray(3);
+    env->SetLongArrayRegion(arr, 0, 3, vals);
+    return arr;
+}
+
+extern "C" JNIEXPORT jint JNICALL
+Java_com_qaudio_nativebridge_NativeAudioEngine_liveReadPcm(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jfloatArray outStereo,
+    jint maxFrames
+) {
+    std::lock_guard<std::mutex> lock(gLiveMutex);
+    if (!outStereo || maxFrames <= 0) return 0;
+    const jsize arrLen = env->GetArrayLength(outStereo);
+    const int32_t safeFrames = std::min<int32_t>(maxFrames, arrLen / 2);
+    if (safeFrames <= 0) return 0;
+    jfloat* ptr = env->GetFloatArrayElements(outStereo, nullptr);
+    if (!ptr) return 0;
+    int32_t read = gLiveDecoder.readInterleavedStereo(ptr, safeFrames);
+    env->ReleaseFloatArrayElements(outStereo, ptr, 0);
+    return read;
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_com_qaudio_nativebridge_NativeAudioEngine_liveSeekMs(
+    JNIEnv* env,
+    jobject /* thiz */,
+    jlong targetMs
+) {
+    (void)env;
+    std::lock_guard<std::mutex> lock(gLiveMutex);
+    return gLiveDecoder.seekMs(static_cast<int64_t>(targetMs)) ? JNI_TRUE : JNI_FALSE;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_qaudio_nativebridge_NativeAudioEngine_liveClose(
+    JNIEnv* /* env */,
+    jobject /* thiz */
+) {
+    std::lock_guard<std::mutex> lock(gLiveMutex);
+    gLiveDecoder.close();
 }
