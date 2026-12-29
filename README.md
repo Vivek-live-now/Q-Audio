@@ -8,17 +8,21 @@
 | :---: | :---: | :---: |
 | <img src="docs/screenshots/verdict-true-hires.jpg" width="240" alt="True Hi-Res Spectrogram"/> | <img src="docs/screenshots/verdict-upsampled-cd.jpg" width="240" alt="Upsampled CD Detection"/> | <img src="docs/screenshots/fullscreen-live-zoom.jpg" width="240" alt="Fullscreen Live Telemetry and 2-Axis Zoom"/> |
 
-| Forensic Confidence Breakdown | Live RTA Spectrum | EBU R128 LUFS & TT DR Meter |
+| Forensic Confidence Breakdown | Live 4096-pt Rainbow RTA | EBU R128 LUFS, PSR & Histogram |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/confidence-breakdown.jpg" width="240" alt="Forensic Confidence Breakdown"/> | <img src="docs/screenshots/rta-spectrum.jpg" width="240" alt="Peak vs Mean RTA Spectrum"/> | <img src="docs/screenshots/lufs-dynamics.jpg" width="240" alt="EBU R128 Loudness and Dynamics"/> |
+| <img src="docs/screenshots/confidence-breakdown.jpg" width="240" alt="Forensic Confidence Breakdown"/> | <img src="docs/screenshots/rta-spectrum.jpg" width="240" alt="Live 4096-pt Rainbow RTA Spectrum"/> | <img src="docs/screenshots/lufs-dynamics.jpg" width="240" alt="EBU R128 Loudness, PSR Dynamics and Histogram"/> |
 
-| Vectorscope & Phase Correlation | PCM Bit-Activity & Metadata | Null Test (`A − B`) Scorecard & Diff |
+| Clipping Forensics & ReplayGain 2.0 | CRT Phosphor Vectorscope & Nebula | Nebula Fullscreen (FLUX:: MiRA-Style) |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/vectorscope-phase.jpg" width="240" alt="Vectorscope and Phase Correlation"/> | <img src="docs/screenshots/pcm-bits-activity.jpg" width="240" alt="PCM Bit-Activity Chart"/> | <img src="docs/screenshots/null-test-scorecard.jpg" width="240" alt="Null Test Quality Scorecard"/> |
+| <img src="docs/screenshots/lufs-forensics-details.jpg" width="240" alt="Headroom, Clipping Diagnostics and ReplayGain 2.0"/> | <img src="docs/screenshots/vectorscope-phase.jpg" width="240" alt="CRT Phosphor Vectorscope and Live Nebula"/> | <img src="docs/screenshots/nebula-fullscreen.jpg" width="240" alt="Nebula Spatial Spectrogram Fullscreen"/> |
 
-| Folder Audit — Flagged Tracks | Folder Audit — True Hi-Res | Interactive Forensic Glossary |
+| PCM Bit-Activity & Metadata | Null Test Studio Controls (`A − B`) | Null Test Scorecard & Diff Spectro |
 | :---: | :---: | :---: |
-| <img src="docs/screenshots/folder-audit-flagged.jpg" width="240" alt="Folder Audit Flagged Tracks"/> | <img src="docs/screenshots/folder-audit-hires.jpg" width="240" alt="Folder Audit Hi-Res Tracks"/> | <img src="docs/screenshots/forensic-glossary.jpg" width="240" alt="Interactive Forensic Glossary"/> |
+| <img src="docs/screenshots/pcm-bits-activity.jpg" width="240" alt="PCM Bit-Activity and Technical Metadata"/> | <img src="docs/screenshots/null-studio-controls.jpg" width="240" alt="Null Test Studio Controls and Summary"/> | <img src="docs/screenshots/null-test-scorecard.jpg" width="240" alt="Null Test Quality Scorecard and 22 kHz SRC Diff"/> |
+
+| Folder Audit — Live Scan & Verdicts | Folder Audit — True Hi-Res | Interactive Forensic Glossary |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/folder-audit-flagged.jpg" width="240" alt="Folder Audit Live Scan and Flagged Verdicts"/> | <img src="docs/screenshots/folder-audit-hires.jpg" width="240" alt="Folder Audit Hi-Res Tracks"/> | <img src="docs/screenshots/forensic-glossary.jpg" width="240" alt="Interactive Forensic Glossary"/> |
 
 ## Features
 - **Automated Cutoff, Shelf-Drop & Upsample Forensics:** Dual-band energy drop (`1–10 kHz` peak + `8–12 kHz` air anchor), dual-curve **spike suppression**, **log-dB spectrogram HF shelf-drop detection** (catches `16–19.5 kHz` lossy shelves hidden by sparse upper bursts without downgrading genuine `20–22 kHz` CD anti-aliasing filters), and `21.2–23.6 kHz` CD-Nyquist V-notch + ultrasonic rebound analysis (`cutoff_detector.cpp`). Flags `TRUE HI-RES`, `CD QUALITY`, `UPSAMPLED CD`, `FAKE 24-BIT` (`>48 kHz` padded), and `LOSSY TRANSCODE` — plus a subtle amber **`PAD 24b`** note on genuine `44.1 / 48 kHz` `16-in-24` CD masters.
