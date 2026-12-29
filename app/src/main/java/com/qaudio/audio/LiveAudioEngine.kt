@@ -37,9 +37,9 @@ class LiveScopeSnapshot(
     val waveChannel: String,            // "L" / "R"
     val vectorL: FloatArray,            // 320 consecutive L samples for fast neon Lissajous
     val vectorR: FloatArray,            // 320 consecutive R samples
-    val rtaDb: FloatArray,              // 1025 real FFT magnitude bins in dBFS (0 .. Nyquist)
-    val binAmpL: FloatArray,            // 1025 live linear L magnitudes (per-bin FLUX Nebula particles)
-    val binAmpR: FloatArray,            // 1025 live linear R magnitudes
+    val rtaDb: FloatArray,              // 2049 real FFT magnitude bins in dBFS (0 .. Nyquist)
+    val binAmpL: FloatArray,            // 2049 live linear L magnitudes (per-bin HD FLUX Nebula particles)
+    val binAmpR: FloatArray,            // 2049 live linear R magnitudes
     val correlation: Float,
     val midSideDb: Float,
     val balanceDb: Float,
@@ -82,8 +82,8 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
     private val _liveSnapshot = MutableStateFlow<LiveScopeSnapshot?>(null)
     val liveSnapshot: StateFlow<LiveScopeSnapshot?> = _liveSnapshot.asStateFlow()
 
-    // Reusable 2048-pt FFT buffers (zero per-frame GC allocation -> silky 60/120 FPS!)
-    private val fftSize = 2048
+    // Reusable 4096-pt HD FFT buffers (zero per-frame GC allocation -> ~11.7 Hz/bin @ 48 kHz!)
+    private val fftSize = 4096
     private val halfBins = fftSize / 2
     private val hann = FloatArray(fftSize) { i ->
         (0.5 * (1.0 - cos(2.0 * PI * i / (fftSize - 1)))).toFloat()
@@ -342,7 +342,7 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
     }
 
     private fun computeSnapshot(endPos: Long): LiveScopeSnapshot {
-        // 1) Packed complex FFT(L + i*R) on the latest 2048 consecutive stereo samples
+        // 1) Packed complex FFT(L + i*R) on the latest 4096 consecutive stereo samples
         val startFft = endPos - fftSize
         var sumLL = 0.0
         var sumRR = 0.0

@@ -124,6 +124,7 @@ import com.qaudio.ui.components.NullTestDialog
 import com.qaudio.ui.components.SpectrogramCanvas
 import com.qaudio.ui.components.SpectrogramPalette
 import com.qaudio.ui.components.SpectrumRtaView
+import com.qaudio.ui.components.StereoFullScreenOverlay
 import com.qaudio.ui.components.StereoView
 import com.qaudio.ui.components.WaveScopeDialog
 import com.qaudio.ui.components.TransparentSheetNavigationBar
@@ -182,6 +183,7 @@ fun InspectScreen(viewModel: InspectViewModel) {
     var showLabSheet by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var isFullScreen by remember { mutableStateOf(false) }
+    var stereoFullScreenCard by remember { mutableStateOf<String?>(null) }
     var activeGlossaryKey by remember { mutableStateOf<String?>(null) }
     var hideAuditBanner by remember { mutableStateOf(false) }
 
@@ -189,7 +191,10 @@ fun InspectScreen(viewModel: InspectViewModel) {
         if (batchDialogVisible) hideAuditBanner = false
     }
 
-    BackHandler(enabled = isFullScreen) {
+    BackHandler(enabled = stereoFullScreenCard != null) {
+        stereoFullScreenCard = null
+    }
+    BackHandler(enabled = isFullScreen && stereoFullScreenCard == null) {
         isFullScreen = false
     }
 
@@ -244,7 +249,18 @@ fun InspectScreen(viewModel: InspectViewModel) {
         LocalDynamicLabTheme provides animatedTheme,
         LocalGlossaryOpener provides { key -> activeGlossaryKey = key }
     ) {
-    if (isFullScreen && uiState is InspectUiState.Success) {
+    if (stereoFullScreenCard != null && uiState is InspectUiState.Success) {
+        val success = uiState as InspectUiState.Success
+        StereoFullScreenOverlay(
+            cardType = stereoFullScreenCard!!,
+            result = success.result,
+            playbackProgress = playbackProgress,
+            isPlaying = isPlaying,
+            liveSnapshot = liveSnapshot,
+            onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+            onDismiss = { stereoFullScreenCard = null }
+        )
+    } else if (isFullScreen && uiState is InspectUiState.Success) {
         val success = uiState as InspectUiState.Success
         Box(
             modifier = Modifier
@@ -392,7 +408,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
                         isPlaying = isPlaying,
                         isFullScreen = true,
                         liveSnapshot = liveSnapshot,
-                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
+                        onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+                        onOpenFullScreenCard = { card -> stereoFullScreenCard = card }
                     )
                     else -> Column(
                         modifier = Modifier
@@ -928,7 +945,8 @@ fun InspectScreen(viewModel: InspectViewModel) {
                                     playbackProgress = playbackProgress,
                                     isPlaying = isPlaying,
                                     liveSnapshot = liveSnapshot,
-                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) }
+                                    onSeekFraction = { frac -> viewModel.seekToFraction(context, frac) },
+                                    onOpenFullScreenCard = { card -> stereoFullScreenCard = card }
                                 )
                                 else -> Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     BitDepthView(

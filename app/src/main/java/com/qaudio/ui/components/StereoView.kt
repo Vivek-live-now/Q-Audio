@@ -54,13 +54,12 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.qaudio.audio.LiveScopeSnapshot
 import com.qaudio.nativebridge.NativeAnalysisResult
 import com.qaudio.ui.theme.LocalDynamicLabTheme
@@ -82,6 +81,7 @@ fun StereoView(
     isFullScreen: Boolean = false,
     liveSnapshot: LiveScopeSnapshot? = null,
     onSeekFraction: ((Float) -> Unit)? = null,
+    onOpenFullScreenCard: ((String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val dynTheme = LocalDynamicLabTheme.current
@@ -89,7 +89,6 @@ fun StereoView(
     val totalPts = pts.size / 2
     val hasLivePcm = isPlaying && liveSnapshot != null
     val isLive = hasLivePcm || ((isPlaying || playbackProgress > 0.001f) && totalPts >= 4)
-    var fullScreenCard by remember { mutableStateOf<String?>(null) }
 
     var liveCorr = liveSnapshot?.correlation ?: result.stereoCorrelation
     var liveMsDb = liveSnapshot?.midSideDb ?: result.midSideRatioDb
@@ -202,9 +201,9 @@ fun StereoView(
                             color = statusColor
                         )
                     }
-                    if (!isFullScreen) {
+                    if (!isFullScreen && onOpenFullScreenCard != null) {
                         IconButton(
-                            onClick = { fullScreenCard = "vectorscope" },
+                            onClick = { onOpenFullScreenCard("vectorscope") },
                             modifier = Modifier.size(28.dp)
                         ) {
                             Icon(
@@ -290,7 +289,7 @@ fun StereoView(
                 playbackProgress = playbackProgress,
                 isLive = isLive,
                 liveSnapshot = if (hasLivePcm) liveSnapshot else null,
-                onFullscreen = if (!isFullScreen) ({ fullScreenCard = "nebula" }) else null
+                onFullscreen = if (!isFullScreen && onOpenFullScreenCard != null) ({ onOpenFullScreenCard("nebula") }) else null
             )
         }
 
@@ -300,7 +299,7 @@ fun StereoView(
                 playbackProgress = playbackProgress,
                 isLive = isLive,
                 onSeekFraction = onSeekFraction,
-                onFullscreen = if (!isFullScreen) ({ fullScreenCard = "timeline" }) else null
+                onFullscreen = if (!isFullScreen && onOpenFullScreenCard != null) ({ onOpenFullScreenCard("timeline") }) else null
             )
         }
 
@@ -325,78 +324,124 @@ fun StereoView(
             }
         }
     }
+}
 
-    // Per-card fullscreen dialogs
-    if (fullScreenCard != null) {
-        Dialog(
-            onDismissRequest = { fullScreenCard = null },
-            properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+/**
+ * In-place fullscreen overlay for Vectorscope / Nebula / Stereo Timeline.
+ * Renders directly in the main Activity window (NO separate Dialog surface -> locked 60-120 FPS
+ * and zero hidden inline scopes double-rendering underneath!).
+ */
+@Composable
+fun StereoFullScreenOverlay(
+    cardType: String,
+    result: NativeAnalysisResult,
+    playbackProgress: Float,
+    isPlaying: Boolean,
+    liveSnapshot: LiveScopeSnapshot?,
+    onSeekFraction: ((Float) -> Unit)?,
+    onDismiss: () -> Unit
+) {
+    val pts = result.vectorscopePoints
+    val totalPts = pts.size / 2
+    val hasLivePcm = isPlaying && liveSnapshot != null
+    val isLive = hasLivePcm || ((isPlaying || playbackProgress > 0.001f) && totalPts >= 4)
+    val dynTheme = LocalDynamicLabTheme.current
+
+    var liveCorr = liveSnapshot?.correlation ?: result.stereoCorrelation
+    var liveMsDb = liveSnapshot?.midSideDb ?: result.midSideRatioDb
+    var activeStart = 0
+    var activeEnd = -1
+
+    if (!hasLivePcm && isLive && totalPts >= 4) {
+        val endIdx = (playbackProgress.coerceIn(0f, 1f) * (totalPts - 1)).roundToInt().coerceIn(0, totalPts - 1)
+        val winSize = (totalPts / 32).coerceIn(28, 76)
+        activeStart = (endIdx - winSize + 1).coerceAtLeast(0)
+        activeEnd = endIdx
+
+        var sumLL = 0.0
+        var sumRR = 0.0
+        var sumLR = 0.0
+        var sumMid = 0.0
+        var sumSide = 0.0
+        val invSqrt2 = 0.7071067811865475
+        for (p in activeStart..activeEnd) {
+            val mid = pts[p * 2].toDouble()
+            val side = pts[p * 2 + 1].toDouble()
+            val l = (mid + side) * invSqrt2
+            val r = (mid - side) * invSqrt2
+            sumLL += l * l
+            sumRR += r * r
+            sumLR += l * r
+            sumMid += mid * mid
+            sumSide += side * side
+        }
+        val denom = sqrt(sumLL * sumRR)
+        if (denom > 1e-8) liveCorr = (sumLR / denom).toFloat().coerceIn(-1f, 1f)
+        if (sumSide > 1e-8 && sumMid > 1e-8) liveMsDb = (10.0 * log10(sumMid / sumSide)).toFloat()
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF03050B))
+            .safeDrawingPadding()
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            BackHandler { fullScreenCard = null }
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color(0xFF03050B))
-                    .safeDrawingPadding()
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            val title = when (cardType) {
+                "vectorscope" -> "Vectorscope • Live Lissajous"
+                "nebula" -> "Nebula • Spatial Spectrogram"
+                else -> "Correlation & Width Timeline"
+            }
+            Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
+            IconButton(onClick = onDismiss) {
+                Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
+            }
+        }
+        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            when (cardType) {
+                "vectorscope" -> Column(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    val title = when (fullScreenCard) {
-                        "vectorscope" -> "Vectorscope • Live Lissajous"
-                        "nebula" -> "Nebula • Spatial Spectrogram"
-                        else -> "Correlation & Width Timeline"
-                    }
-                    Text(title, style = MaterialTheme.typography.titleMedium, color = Color.White)
-                    IconButton(onClick = { fullScreenCard = null }) {
-                        Icon(Icons.Default.FullscreenExit, contentDescription = "Exit Fullscreen", tint = Color.White)
-                    }
+                    VectorscopeCanvas(
+                        pts = pts,
+                        totalPts = totalPts,
+                        liveSnapshot = if (hasLivePcm) liveSnapshot else null,
+                        isLive = isLive,
+                        activeStart = activeStart,
+                        activeEnd = activeEnd,
+                        accent = dynTheme.accent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .aspectRatio(1f, matchHeightConstraintsFirst = true)
+                    )
+                    Text(
+                        text = String.format(Locale.US, "%sCorr %+.3f  •  M/S %+.1f dB", if (isLive) "LIVE " else "", liveCorr, liveMsDb),
+                        style = MonoReadoutStyle,
+                        color = if (liveCorr < 0f) QAudioColors.StatusDanger else Color(0xFFFFEE58)
+                    )
                 }
-                Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    when (fullScreenCard) {
-                        "vectorscope" -> Column(
-                            modifier = Modifier.fillMaxSize(),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                            VectorscopeCanvas(
-                                pts = pts,
-                                totalPts = totalPts,
-                                liveSnapshot = if (hasLivePcm) liveSnapshot else null,
-                                isLive = isLive,
-                                activeStart = activeStart,
-                                activeEnd = activeEnd,
-                                accent = dynTheme.accent,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f, matchHeightConstraintsFirst = true)
-                            )
-                            Text(
-                                text = String.format(Locale.US, "%sCorr %+.3f  •  M/S %+.1f dB", if (isLive) "LIVE " else "", liveCorr, liveMsDb),
-                                style = MonoReadoutStyle,
-                                color = if (liveCorr < 0f) QAudioColors.StatusDanger else Color(0xFFFFEE58)
-                            )
-                        }
-                        "nebula" -> StereoNebulaCard(
-                            result = result,
-                            playbackProgress = playbackProgress,
-                            isLive = isLive,
-                            liveSnapshot = if (hasLivePcm) liveSnapshot else null,
-                            isFullScreen = true
-                        )
-                        "timeline" -> StereoTimelineCard(
-                            result = result,
-                            playbackProgress = playbackProgress,
-                            isLive = isLive,
-                            onSeekFraction = onSeekFraction,
-                            onFullscreen = null
-                        )
-                    }
-                }
+                "nebula" -> StereoNebulaCard(
+                    result = result,
+                    playbackProgress = playbackProgress,
+                    isLive = isLive,
+                    liveSnapshot = if (hasLivePcm) liveSnapshot else null,
+                    isFullScreen = true
+                )
+                "timeline" -> StereoTimelineCard(
+                    result = result,
+                    playbackProgress = playbackProgress,
+                    isLive = isLive,
+                    onSeekFraction = onSeekFraction,
+                    onFullscreen = null
+                )
             }
         }
     }
@@ -413,8 +458,24 @@ private fun VectorscopeCanvas(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    // Reuse a single Path + cached unit-space dot array to eliminate 288k allocs/sec @ 120 FPS!
-    val ribbonPath = remember { Path() }
+    // Reuse native FloatArray & Paints to eliminate all per-frame allocations @ 60-120 FPS!
+    val lineFloats = remember { FloatArray(512 * 4) }
+    val glowPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(64, 255, 234, 56)
+            strokeWidth = 7.0f
+            strokeCap = android.graphics.Paint.Cap.BUTT
+            style = android.graphics.Paint.Style.STROKE
+        }
+    }
+    val corePaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(242, 255, 251, 224)
+            strokeWidth = 2.0f
+            strokeCap = android.graphics.Paint.Cap.BUTT
+            style = android.graphics.Paint.Style.STROKE
+        }
+    }
     val cachedUnitDots = remember(pts, totalPts) {
         if (totalPts <= 0) FloatArray(0) else pts
     }
@@ -456,40 +517,28 @@ private fun VectorscopeCanvas(
             )
         }
 
-        // TRUE REAL-TIME consecutive PCM Lissajous via raw GPU lines (zero Skia path tessellation!)
+        // TRUE REAL-TIME consecutive PCM Lissajous via zero-alloc native GL_LINES!
         if (liveSnapshot != null && liveSnapshot.vectorL.size >= 4) {
             val vL = liveSnapshot.vectorL
             val vR = liveSnapshot.vectorR
-            val n = vL.size
+            val segCount = minOf(vL.size - 1, lineFloats.size / 4)
             val invSqrt2 = 0.70710677f
-            val linePts = ArrayList<Offset>((n - 1) * 2)
             var prevX = cx + ((vL[0] - vR[0]) * invSqrt2) * r
             var prevY = cy - ((vL[0] + vR[0]) * invSqrt2) * r
-            for (i in 1 until n) {
+            var idx = 0
+            for (i in 1..segCount) {
                 val curX = cx + ((vL[i] - vR[i]) * invSqrt2) * r
                 val curY = cy - ((vL[i] + vR[i]) * invSqrt2) * r
-                linePts.add(Offset(prevX, prevY))
-                linePts.add(Offset(curX, curY))
+                lineFloats[idx++] = prevX
+                lineFloats[idx++] = prevY
+                lineFloats[idx++] = curX
+                lineFloats[idx++] = curY
                 prevX = curX
                 prevY = curY
             }
-            val neonYellow = Color(0xFFFFEA38)
-            val neonCore = Color(0xFFFFFBE0)
-            // Direct GL_LINES batching: locked high FPS even in huge 1440p fullscreen dialogs!
-            drawPoints(
-                points = linePts,
-                pointMode = PointMode.Lines,
-                color = neonYellow.copy(alpha = 0.24f),
-                strokeWidth = 7.0f,
-                cap = StrokeCap.Butt
-            )
-            drawPoints(
-                points = linePts,
-                pointMode = PointMode.Lines,
-                color = neonCore.copy(alpha = 0.94f),
-                strokeWidth = 2.0f,
-                cap = StrokeCap.Butt
-            )
+            val nc = drawContext.canvas.nativeCanvas
+            nc.drawLines(lineFloats, 0, segCount * 4, glowPaint)
+            nc.drawLines(lineFloats, 0, segCount * 4, corePaint)
         } else if (isLive && activeEnd >= activeStart && cachedUnitDots.size >= 2) {
             val shortStart = (activeEnd - 20).coerceAtLeast(activeStart)
             val neonYellow = Color(0xFFFFEA38)
@@ -537,9 +586,20 @@ private fun StereoNebulaCard(
     val nyquist = (result.sampleRate * 0.5).coerceAtLeast(1000.0)
     val fMin = 20.0
     val logSpan = ln(nyquist / fMin).coerceAtLeast(1e-6)
-    val tickFreqs = remember(nyquist) {
-        listOf(30.0, 50.0, 80.0, 100.0, 200.0, 300.0, 500.0, 800.0, 1000.0, 2000.0, 3000.0, 5000.0, 8000.0, 10000.0)
-            .filter { it < nyquist * 0.96 }
+    val gridFreqs = remember(nyquist) {
+        listOf(
+            30.0, 40.0, 50.0, 60.0, 70.0, 80.0, 100.0,
+            200.0, 300.0, 400.0, 500.0, 600.0, 700.0, 800.0,
+            1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0, 7000.0, 8000.0, 10000.0
+        ).filter { it < nyquist * 0.96 }
+    }
+    val labelFreqs = remember(nyquist, isFullScreen) {
+        if (isFullScreen) {
+            gridFreqs
+        } else {
+            listOf(30.0, 50.0, 80.0, 100.0, 200.0, 300.0, 500.0, 800.0, 1000.0, 2000.0, 3000.0, 5000.0, 8000.0, 10000.0)
+                .filter { it < nyquist * 0.96 }
+        }
     }
 
     Card(
@@ -586,7 +646,11 @@ private fun StereoNebulaCard(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (hasRealtimeNeb) "LIVE 2048-pt" else "4096-pt L/R",
+                            text = if (hasRealtimeNeb && liveSnapshot != null) {
+                                "LIVE ${(liveSnapshot.binAmpL.size - 1) * 2}-pt"
+                            } else {
+                                "4096-pt L/R"
+                            },
                             style = MonoReadoutStyle,
                             fontSize = 10.sp,
                             color = if (hasRealtimeNeb) dynTheme.accent else QAudioColors.TextSecondary
@@ -600,21 +664,21 @@ private fun StereoNebulaCard(
                 }
             }
 
-            // TRUE TWO-LAYER FLUX:: NEBULA PIPELINE (exact match to Stereo.png!):
-            //   Layer 1 (Smoky Mist Trail): ALPHA_8 Gaussian radial sprite (NO hard bubble discs!)
-            //                               stamped onto a 320x480 SCREEN-blended fading trail buffer
-            //   Layer 2 (Foreground Stars): Crisp unblurred 2-3px saturated dots + sub-bass ribbon!
-            val offW = 320
-            val offH = 480
+            // TRUE TWO-LAYER HD FLUX:: NEBULA PIPELINE (exact match to Stereo.png!):
+            //   Layer 1 (Tight Mist Trail): 480x720 SCREEN-blended buffer + 64x64 sharper Gaussian ALPHA_8 sprite
+            //                               with log-density attenuation so 8-20 K stays neon magenta (no blowout!)
+            //   Layer 2 (Dense Starfield):  Native 1080p/1440p GPU 4096-pt micro-stars + jewel peak cores!
+            val offW = 480
+            val offH = 720
             val offBmp = remember {
                 Bitmap.createBitmap(offW, offH, Bitmap.Config.ARGB_8888).also {
-                    it.eraseColor(android.graphics.Color.rgb(5, 9, 20))
+                    it.eraseColor(android.graphics.Color.rgb(3, 5, 11))
                 }
             }
             val offCanvas = remember { android.graphics.Canvas(offBmp) }
-            // Pre-rendered 48x48 Gaussian smoke puff sprite (ALPHA_8 -> tinted with ANY rainbow color in 1 draw!)
+            // Pre-rendered 64x64 sharper Gaussian mist sprite (hugs curve tightly — zero puffy blotches!)
             val glowSprite = remember {
-                val sz = 48
+                val sz = 64
                 val bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ALPHA_8)
                 val c = android.graphics.Canvas(bmp)
                 val half = sz * 0.5f
@@ -622,11 +686,12 @@ private fun StereoNebulaCard(
                     half, half, half,
                     intArrayOf(
                         android.graphics.Color.argb(255, 255, 255, 255),
-                        android.graphics.Color.argb(120, 255, 255, 255),
-                        android.graphics.Color.argb(28, 255, 255, 255),
+                        android.graphics.Color.argb(115, 255, 255, 255),
+                        android.graphics.Color.argb(26, 255, 255, 255),
+                        android.graphics.Color.argb(5, 255, 255, 255),
                         android.graphics.Color.argb(0, 255, 255, 255)
                     ),
-                    floatArrayOf(0f, 0.30f, 0.65f, 1f),
+                    floatArrayOf(0f, 0.22f, 0.48f, 0.76f, 1f),
                     android.graphics.Shader.TileMode.CLAMP
                 )
                 val p = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { shader = grad }
@@ -636,13 +701,18 @@ private fun StereoNebulaCard(
             val spriteDst = remember { android.graphics.RectF() }
             val fadePaint = remember {
                 android.graphics.Paint().apply {
-                    color = android.graphics.Color.argb(26, 5, 9, 20)
+                    color = android.graphics.Color.argb(30, 3, 5, 11)
                     style = android.graphics.Paint.Style.FILL
                 }
             }
             val trailDotPaint = remember {
                 android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG).apply {
                     xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
+                }
+            }
+            val starPaint = remember {
+                android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                    style = android.graphics.Paint.Style.FILL
                 }
             }
             val liveNebulaBitmap = if (hasRealtimeNeb && liveSnapshot != null) {
@@ -655,56 +725,57 @@ private fun StereoNebulaCard(
                     val nyq = (liveSnapshot.sampleRate.toDouble() * 0.5).coerceAtLeast(4000.0)
                     val fMinD = 20.0
                     val logSpanD = ln(nyq / fMinD).coerceAtLeast(1e-6)
+                    // Exact +2.85 dB/oct pink tilt exponent: 2.85 * log2(10) / 20 = 0.47337
+                    val tiltExp = 0.47337
 
-                    // +3.4 dB/oct pink tilt lights up violet/magenta 5 K -> 20 K just like Stereo.png!
                     var maxTilt = 1e-7
                     for (k in 1..halfBins) {
                         val freq = (k.toDouble() / halfBins) * nyq
                         if (freq < fMinD) continue
-                        val oct = kotlin.math.log2(freq / fMinD)
-                        val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((3.4 * oct) / 20.0)
+                        val tVal = (aL[k] + aR[k]).toDouble() * (freq / fMinD).pow(tiltExp)
                         if (tVal > maxTilt) maxTilt = tVal
                     }
-                    val floorDb = -40.0
+                    val floorDb = -44.0
                     fun stampMist(freq: Double, ampL: Float, ampR: Float, radScale: Float) {
                         val sum = (ampL + ampR).toDouble()
                         if (sum <= 1e-7 || freq < fMinD || freq > nyq) return
-                        val oct = kotlin.math.log2(freq / fMinD)
-                        val tVal = sum * (10.0).pow((3.4 * oct) / 20.0)
-                        val relDb = 20.0 * kotlin.math.log10((tVal / maxTilt).coerceAtLeast(1e-9))
+                        val tVal = sum * (freq / fMinD).pow(tiltExp)
+                        val relDb = 20.0 * log10((tVal / maxTilt).coerceAtLeast(1e-9))
                         val energy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
-                        if (energy <= 0.10f) return
+                        if (energy <= 0.14f) return
                         val pan = ((ampR - ampL) / sum.toFloat()).coerceIn(-1f, 1f)
                         val x = ((pan + 1f) * 0.5f) * offW
                         val fNorm = (ln(freq / fMinD) / logSpanD).toFloat().coerceIn(0f, 1f)
                         val y = (1f - fNorm) * offH
 
                         val rgb = nebulaMiraHueRich(fNorm)
-                        // True Gaussian soft mist puff (ZERO hard bubble rings, ZERO whiteout!)
-                        val alpha = ((0.06f + energy * 0.18f) * 255f).toInt().coerceIn(10, 62)
+                        // Attenuate dense overlapping highs so 8-20 K stays electric neon magenta, never white!
+                        val densityComp = (1f - fNorm * 0.54f).coerceIn(0.40f, 1f)
+                        val alpha = ((0.10f + energy * 0.26f) * densityComp * 255f).toInt().coerceIn(10, 72)
                         trailDotPaint.color = android.graphics.Color.argb(
                             alpha,
                             android.graphics.Color.red(rgb),
                             android.graphics.Color.green(rgb),
                             android.graphics.Color.blue(rgb)
                         )
-                        val rad = (10f + energy * 24f) * radScale
-                        spriteDst.set(x - rad, y - rad * 0.65f, x + rad, y + rad * 0.65f)
+                        val rad = (8f + energy * 13f) * radScale
+                        spriteDst.set(x - rad, y - rad * 0.55f, x + rad, y + rad * 0.55f)
                         offCanvas.drawBitmap(glowSprite, null, spriteDst, trailDotPaint)
                     }
 
-                    val interpEnd = minOf(22, halfBins - 1)
+                    val interpEnd = minOf((halfBins * 0.028).toInt().coerceAtLeast(24), halfBins - 1)
                     for (k in 1..interpEnd) {
                         val f0 = (k.toDouble() / halfBins) * nyq
                         val f1 = ((k + 1).toDouble() / halfBins) * nyq
-                        val steps = if (k < 6) 5 else 2
+                        val steps = if (k < 10) 6 else if (k < 24) 3 else 2
                         for (s in 0 until steps) {
                             val t = s.toFloat() / steps
-                            stampMist(f0 + (f1 - f0) * t, aL[k] + (aL[k + 1] - aL[k]) * t, aR[k] + (aR[k + 1] - aR[k]) * t, 1.15f)
+                            stampMist(f0 + (f1 - f0) * t, aL[k] + (aL[k + 1] - aL[k]) * t, aR[k] + (aR[k + 1] - aR[k]) * t, 1.05f)
                         }
                     }
-                    for (k in (interpEnd + 1)..halfBins step 2) {
-                        stampMist((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 0.90f)
+                    // Step 3 on the soft mist layer keeps 60 FPS effortless (ALL 2048 real bins stay crisp in Layer 2!)
+                    for (k in (interpEnd + 1)..halfBins step 3) {
+                        stampMist((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 0.92f)
                     }
                     offBmp.asImageBitmap()
                 }
@@ -823,65 +894,83 @@ private fun StereoNebulaCard(
                     }
                     val cx = size.width * 0.5f
                     drawLine(Color.White.copy(alpha = 0.16f), Offset(cx, 0f), Offset(cx, size.height), strokeWidth = 1f)
-                    tickFreqs.forEach { f ->
+                    gridFreqs.forEach { f ->
                         val fracFromBottom = (ln(f / fMin) / logSpan).toFloat().coerceIn(0f, 1f)
                         val y = size.height * (1f - fracFromBottom)
-                        drawLine(Color.White.copy(alpha = 0.10f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
+                        drawLine(Color.White.copy(alpha = 0.09f), Offset(0f, y), Offset(size.width, y), strokeWidth = 1f)
                     }
 
-                    // LAYER 2: Razor-sharp unblurred foreground star particles (NORMAL alpha, zero white blowout!)
+                    // LAYER 2: Dense HD 4096-pt unblurred starfield via zero-alloc nativeCanvas!
                     if (hasRealtimeNeb && liveSnapshot != null) {
+                        val nc = drawContext.canvas.nativeCanvas
                         val aL = liveSnapshot.binAmpL
                         val aR = liveSnapshot.binAmpR
                         val halfBins = aL.size - 1
                         val nyq = (liveSnapshot.sampleRate.toDouble() * 0.5).coerceAtLeast(4000.0)
                         val fMinD = 20.0
                         val logSpanD = ln(nyq / fMinD).coerceAtLeast(1e-6)
+                        val tiltExp = 0.47337
+                        val baseScale = (size.width / 900f).coerceIn(0.75f, 1.35f)
 
                         var maxTilt = 1e-7
                         for (k in 1..halfBins) {
                             val freq = (k.toDouble() / halfBins) * nyq
                             if (freq < fMinD) continue
-                            val oct = kotlin.math.log2(freq / fMinD)
-                            val tVal = (aL[k] + aR[k]).toDouble() * (10.0).pow((3.4 * oct) / 20.0)
+                            val tVal = (aL[k] + aR[k]).toDouble() * (freq / fMinD).pow(tiltExp)
                             if (tVal > maxTilt) maxTilt = tVal
                         }
-                        val floorDb = -40.0
-                        fun drawStar(freq: Double, ampL: Float, ampR: Float, radiusPx: Float) {
+                        val floorDb = -44.0
+                        fun drawStar(freq: Double, ampL: Float, ampR: Float, radiusBase: Float, minAlpha: Float, bassBoost: Boolean) {
                             val sum = (ampL + ampR).toDouble()
                             if (sum <= 1e-7 || freq < fMinD || freq > nyq) return
-                            val oct = kotlin.math.log2(freq / fMinD)
-                            val tVal = sum * (10.0).pow((3.4 * oct) / 20.0)
-                            val relDb = 20.0 * kotlin.math.log10((tVal / maxTilt).coerceAtLeast(1e-9))
+                            val tVal = sum * (freq / fMinD).pow(tiltExp)
+                            val relDb = 20.0 * log10((tVal / maxTilt).coerceAtLeast(1e-9))
                             val energy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
                             if (energy <= 0.14f) return
                             val pan = ((ampR - ampL) / sum.toFloat()).coerceIn(-1f, 1f)
                             val x = ((pan + 1f) * 0.5f) * size.width
                             val fNorm = (ln(freq / fMinD) / logSpanD).toFloat().coerceIn(0f, 1f)
                             val y = (1f - fNorm) * size.height
-                            val col = Color(nebulaMiraHueRich(fNorm)).copy(alpha = (0.45f + energy * 0.55f).coerceIn(0f, 1f))
-                            drawCircle(color = col, radius = radiusPx * (0.75f + energy * 0.60f), center = Offset(x, y))
+
+                            val rgb = nebulaMiraHueRich(fNorm)
+                            var r = android.graphics.Color.red(rgb)
+                            var g = android.graphics.Color.green(rgb)
+                            var b = android.graphics.Color.blue(rgb)
+                            // Subtle jewel-like peak highlight only at >0.80 energy (never washes out!)
+                            if (energy > 0.80f) {
+                                val core = ((energy - 0.80f) / 0.20f) * 0.28f
+                                r = (r + (255 - r) * core).toInt()
+                                g = (g + (255 - g) * core).toInt()
+                                b = (b + (255 - b) * core).toInt()
+                            }
+                            val topAtten = if (!bassBoost && fNorm > 0.78f) 0.90f else 1.0f
+                            val alpha = ((minAlpha + energy * (1f - minAlpha)) * topAtten * 255f).toInt().coerceIn(28, 255)
+                            starPaint.color = android.graphics.Color.argb(alpha, r, g, b)
+                            val rad = (radiusBase + energy * 1.45f) * baseScale
+                            nc.drawCircle(x, y, rad, starPaint)
                         }
 
-                        // Smooth dotted ribbon in sub-bass & low-mids (20..500 Hz) — exact Stereo.png snake curve!
-                        val interpEnd = minOf(32, halfBins - 1)
+                        // Ultra-dense beaded ribbon in sub-bass & low-mids (~20..655 Hz)
+                        val interpEnd = minOf((halfBins * 0.028).toInt().coerceAtLeast(24), halfBins - 1)
                         for (k in 1..interpEnd) {
                             val f0 = (k.toDouble() / halfBins) * nyq
                             val f1 = ((k + 1).toDouble() / halfBins) * nyq
-                            val steps = if (k < 6) 10 else if (k < 14) 6 else 4
+                            val steps = if (k < 10) 9 else if (k < 24) 5 else 3
                             for (s in 0 until steps) {
                                 val t = s.toFloat() / steps
                                 drawStar(
                                     f0 + (f1 - f0) * t,
                                     aL[k] + (aL[k + 1] - aL[k]) * t,
                                     aR[k] + (aR[k + 1] - aR[k]) * t,
-                                    3.2f
+                                    1.95f,
+                                    0.62f,
+                                    true
                                 )
                             }
                         }
-                        // Crisp individual 2.8-4.2px glowing stars across the entire mid, cyan & magenta spectrum!
+                        // ~2,000 crisp real FFT micro-stars across mid, cyan, violet & neon magenta!
                         for (k in (interpEnd + 1)..halfBins) {
-                            drawStar((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 3.1f)
+                            drawStar((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 1.45f, 0.46f, false)
                         }
                     }
                 }
@@ -899,7 +988,7 @@ private fun StereoNebulaCard(
                 // Log-positioned frequency labels on BOTH Left and Right edges (exact Stereo.png style!)
                 androidx.compose.foundation.layout.BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                     val hDp = maxHeight
-                    tickFreqs.forEach { f ->
+                    labelFreqs.forEach { f ->
                         val fracFromBottom = (ln(f / fMin) / logSpan).toFloat().coerceIn(0.03f, 0.96f)
                         val yOffset = hDp * (1f - fracFromBottom) - 6.dp
                         val lbl = if (f >= 1000.0) String.format(Locale.US, "%.0f K", f / 1000.0) else String.format(Locale.US, "%.0f", f)
