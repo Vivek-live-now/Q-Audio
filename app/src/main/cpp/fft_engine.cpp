@@ -97,6 +97,7 @@ void FftEngine::beginStream(
     streamRing_.reserve(static_cast<size_t>(fftSize_) * 2);
     streamColsDb_.clear();
     streamMeanLinear_.assign(numBins, 0.0);
+    streamLogDbSum_.assign(numBins, 0.0);
     streamPeakDb_.assign(numBins, kMinDb);
     streamColCount_ = 0;
     streamSamplesSinceLastFft_ = 0;
@@ -123,6 +124,7 @@ void FftEngine::processFrame(const float* frameSamples) {
         float db = (mag > 1e-6f) ? (20.0f * std::log10(mag)) : kMinDb;
         db = std::clamp(db, kMinDb, 0.0f);
         streamMeanLinear_[b] += static_cast<double>(mag);
+        streamLogDbSum_[b] += static_cast<double>(db);
         if (db > streamPeakDb_[b]) {
             streamPeakDb_[b] = db;
         }
@@ -181,6 +183,7 @@ SpectrogramData FftEngine::finishStream() {
 
     result.freqBins = streamOutBins_;
     result.meanSpectrumDb.assign(numBins, kMinDb);
+    result.logMeanSpectrumDb.assign(numBins, kMinDb);
     result.peakSpectrumDb = streamPeakDb_;
 
     if (streamColCount_ == 0) {
@@ -191,6 +194,11 @@ SpectrogramData FftEngine::finishStream() {
         double avgMag = streamMeanLinear_[b] / streamColCount_;
         float avgDb = (avgMag > 1e-6) ? static_cast<float>(20.0 * std::log10(avgMag)) : kMinDb;
         result.meanSpectrumDb[b] = std::clamp(avgDb, kMinDb, 0.0f);
+        result.logMeanSpectrumDb[b] = std::clamp(
+            static_cast<float>(streamLogDbSum_[b] / streamColCount_),
+            kMinDb,
+            0.0f
+        );
     }
 
     if (streamSkipMatrix_) {

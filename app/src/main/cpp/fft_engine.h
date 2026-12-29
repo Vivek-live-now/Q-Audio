@@ -46,6 +46,7 @@ private:
     std::vector<float> streamRing_;
     std::vector<float> streamColsDb_;
     std::vector<double> streamMeanLinear_;
+    std::vector<double> streamLogDbSum_;
     std::vector<float> streamPeakDb_;
     int32_t streamColCount_ = 0;
     bool streamSkipMatrix_ = false;

@@ -122,27 +122,34 @@ CutoffAnalysis CutoffDetector::analyze(
             }
         }
 
-        // Sharp HF Shelf-Drop Detector (Part A: log-dB time-column mean on spectrogram matrix).
+        // Sharp HF Shelf-Drop Detector (Part A: log-dB time-column mean).
         // Linear magnitude averaging hides sparse burst artifacts (e.g. 30% bursts at -60 dB +
         // 70% silence at -120 dB looks like -70.5 dB linear, vs -102 dB in log-dB!).
-        // Computing the log-dB mean across spectrogram columns matches what human eyes see.
+        // Prefer FftEngine's streaming logMeanSpectrumDb (computed identically in BOTH full and
+        // summaryOnly Folder Audit scans!); fall back to magnitudesDb for synthetic unit tests.
+        const bool hasLogMean = spec.logMeanSpectrumDb.size() >= 64;
+        const bool hasMatrix = spec.timeColumns >= 8 && spec.freqBins >= 64 &&
+            spec.magnitudesDb.size() >= static_cast<size_t>(spec.timeColumns) * spec.freqBins;
         if (!spikeSuppressed && nyquist >= 20000.0f && detectedCutoff >= 17500.0f &&
-            spec.timeColumns >= 8 && spec.freqBins >= 64 &&
-            spec.magnitudesDb.size() >= static_cast<size_t>(spec.timeColumns) * spec.freqBins) {
-            const int32_t cols = spec.timeColumns;
-            const int32_t bins = spec.freqBins;
-            std::vector<float> colMeanDb(bins, -120.0f);
-            const int32_t bStart = std::clamp(
-                static_cast<int32_t>((10500.0f / nyquist) * (bins - 1)),
-                0,
-                bins - 1
-            );
-            for (int32_t b = bStart; b < bins; ++b) {
-                double sum = 0.0;
-                for (int32_t c = 0; c < cols; ++c) {
-                    sum += static_cast<double>(spec.magnitudesDb[static_cast<size_t>(c) * bins + b]);
+            (hasLogMean || hasMatrix)) {
+            std::vector<float> fallbackColMean;
+            const std::vector<float>& colMeanDb = hasLogMean ? spec.logMeanSpectrumDb : fallbackColMean;
+            if (!hasLogMean) {
+                const int32_t cols = spec.timeColumns;
+                const int32_t bins = spec.freqBins;
+                fallbackColMean.assign(bins, -120.0f);
+                const int32_t bStart = std::clamp(
+                    static_cast<int32_t>((10500.0f / nyquist) * (bins - 1)),
+                    0,
+                    bins - 1
+                );
+                for (int32_t b = bStart; b < bins; ++b) {
+                    double sum = 0.0;
+                    for (int32_t c = 0; c < cols; ++c) {
+                        sum += static_cast<double>(spec.magnitudesDb[static_cast<size_t>(c) * bins + b]);
+                    }
+                    fallbackColMean[b] = static_cast<float>(sum / cols);
                 }
-                colMeanDb[b] = static_cast<float>(sum / cols);
             }
 
             float bestFreq = 0.0f;

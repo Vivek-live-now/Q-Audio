@@ -64,8 +64,9 @@ struct SpectrogramData {
     float maxFreqHz = 0.0f;
     // Row-major [col * freqBins + bin], normalized dB values in [-120, 0]
     std::vector<float> magnitudesDb;
-    // Full-resolution average & peak spectra (fftSize / 2 + 1)
+    // Full-resolution average, log-dB average & peak spectra (fftSize / 2 + 1)
     std::vector<float> meanSpectrumDb;
+    std::vector<float> logMeanSpectrumDb;
     std::vector<float> peakSpectrumDb;
 };
 
