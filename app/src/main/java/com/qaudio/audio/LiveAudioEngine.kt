@@ -35,8 +35,8 @@ class LiveScopeSnapshot(
     val sampleRate: Int,
     val waveRaw: FloatArray,            // 256 consecutive samples (peak-active channel)
     val waveChannel: String,            // "L" / "R"
-    val vectorL: FloatArray,            // 320 consecutive L samples for fast neon Lissajous
-    val vectorR: FloatArray,            // 320 consecutive R samples
+    val vectorL: FloatArray,            // 768 consecutive L samples for silky FLUX phosphor Lissajous
+    val vectorR: FloatArray,            // 768 consecutive R samples
     val rtaDb: FloatArray,              // 2049 real FFT magnitude bins in dBFS (0 .. Nyquist)
     val binAmpL: FloatArray,            // 2049 live linear L magnitudes (per-bin HD FLUX Nebula particles)
     val binAmpR: FloatArray,            // 2049 live linear R magnitudes
@@ -102,9 +102,9 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
     private var nebBinToRow = IntArray(halfBins + 1)
     private var nebCachedSr = 0
 
-    // Reusable wave & vectorscope output slices (320 crisp samples -> locked 90-120 FPS Skia draw!)
+    // Reusable wave & vectorscope output slices (768 samples = 16 ms silky CRT ribbon @ 48 kHz!)
     private val waveLen = 256
-    private val vecLen = 320
+    private val vecLen = 768
 
     private val lock = Any()
 
