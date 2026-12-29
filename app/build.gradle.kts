@@ -13,8 +13,8 @@ android {
         applicationId = "com.qaudio"
         minSdk = 26
         targetSdk = 35
-        versionCode = 30
-        versionName = "2.1.2"
+        versionCode = 31
+        versionName = "2.1.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

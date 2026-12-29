@@ -11,7 +11,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -669,7 +670,6 @@ private fun StereoNebulaCard(
     var autoScaleOn by remember { mutableStateOf(true) }
     var colorMode by remember { mutableIntStateOf(0) } // 0 = Freq, 1 = Power, 2 = Phase
     var phaseWarn by remember { mutableStateOf(true) }
-    var inspectNorm by remember { mutableStateOf<Offset?>(null) }
     val autoScaleRef = remember { DoubleArray(1) { 1e-4 } }
     val hasLiveSparks = hasRealtimeNeb || (isLive && result.nebulaLiveSlices > 0 && result.nebulaLiveRows > 0 &&
         result.nebulaLiveFrames.size >= result.nebulaLiveSlices * result.nebulaLiveRows * 2)
@@ -998,43 +998,10 @@ private fun StereoNebulaCard(
             } else {
                 Modifier.fillMaxWidth(0.84f).height(380.dp)
             }
-            val touchMod = Modifier
-                .pointerInput(hasRealtimeNeb) {
-                    detectTapGestures { offset ->
-                        val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                        val prev = inspectNorm
-                        inspectNorm = if (prev != null && abs(prev.x - nx) < 0.05f && abs(prev.y - ny) < 0.05f) {
-                            null
-                        } else {
-                            Offset(nx, ny)
-                        }
-                    }
-                }
-                .let { base ->
-                    if (!isFullScreen) base else base.pointerInput(hasRealtimeNeb) {
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                inspectNorm = Offset(
-                                    (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
-                                    (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                )
-                            },
-                            onDrag = { change, _ ->
-                                change.consume()
-                                inspectNorm = Offset(
-                                    (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f),
-                                    (change.position.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
-                                )
-                            }
-                        )
-                    }
-                }
             Box(
                 modifier = nebulaBoxMod
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF03050B))
-                    .then(touchMod)
             ) {
                 Image(
                     bitmap = nebulaBitmap,
@@ -1147,16 +1114,6 @@ private fun StereoNebulaCard(
                             drawStar((k.toDouble() / halfBins) * nyq, aL[k], aR[k], c, false)
                         }
                     }
-                    // Touch-to-Inspect crosshair reticle lines
-                    val iPos = inspectNorm
-                    if (iPos != null) {
-                        val ix = iPos.x * size.width
-                        val iy = iPos.y * size.height
-                        drawLine(Color.White.copy(alpha = 0.55f), Offset(ix, 0f), Offset(ix, size.height), strokeWidth = 1.2f)
-                        drawLine(Color.White.copy(alpha = 0.55f), Offset(0f, iy), Offset(size.width, iy), strokeWidth = 1.2f)
-                        drawCircle(Color.White, radius = 5.5f, center = Offset(ix, iy), style = Stroke(1.8f))
-                        drawCircle(dynTheme.accent, radius = 2.5f, center = Offset(ix, iy))
-                    }
                 }
                 Row(
                     modifier = Modifier
@@ -1190,56 +1147,15 @@ private fun StereoNebulaCard(
                         )
                     }
                 }
-                // Floating Touch-to-Inspect readout pill
-                val iPos = inspectNorm
-                if (iPos != null) {
-                    val liveNyq = if (liveSnapshot != null) (liveSnapshot.sampleRate * 0.5).coerceAtLeast(4000.0) else nyquist
-                    val liveSpan = ln(liveNyq / fMin).coerceAtLeast(1e-6)
-                    val iFreq = fMin * kotlin.math.exp(liveSpan * (1f - iPos.y).toDouble())
-                    val freqLbl = if (iFreq >= 1000.0) String.format(Locale.US, "%.2f kHz", iFreq / 1000.0) else String.format(Locale.US, "%.0f Hz", iFreq)
-                    val iPanDb = (iPos.x * 2f - 1f) * focusDb
-                    val panLbl = when {
-                        abs(iPanDb) < 0.25f -> "C 0.0 dB"
-                        iPanDb < 0f -> String.format(Locale.US, "L %.1f dB", abs(iPanDb))
-                        else -> String.format(Locale.US, "R %.1f dB", iPanDb)
-                    }
-                    var extraLvl = ""
-                    var isOutOfPhase = false
-                    if (liveSnapshot != null && liveSnapshot.binAmpL.size >= 32) {
-                        val hBins = liveSnapshot.binAmpL.size - 1
-                        val kIdx = ((iFreq / liveNyq) * hBins).roundToInt().coerceIn(1, hBins)
-                        val avgAmp = 0.5 * (liveSnapshot.binAmpL[kIdx] + liveSnapshot.binAmpR[kIdx])
-                        val lvlDb = if (avgAmp > 1e-6) 20.0 * log10(avgAmp) else -120.0
-                        val bCorr = if (kIdx < liveSnapshot.binCorr.size) liveSnapshot.binCorr[kIdx] else 1f
-                        isOutOfPhase = bCorr < -0.25f && lvlDb > -70.0
-                        extraLvl = String.format(Locale.US, " • %.0f dB • Φ%+.2f", lvlDb, bCorr)
-                    }
-                    val pillAlign = if (iPos.y < 0.22f) Alignment.BottomCenter else Alignment.TopCenter
-                    Row(
-                        modifier = Modifier
-                            .align(pillAlign)
-                            .padding(vertical = 22.dp, horizontal = 8.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xE00A0F1D))
-                            .clickable { inspectNorm = null }
-                            .padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "$freqLbl • $panLbl$extraLvl",
-                            style = MonoReadoutStyle,
-                            fontSize = 10.sp,
-                            color = if (isOutOfPhase) QAudioColors.StatusDanger else Color.White
-                        )
-                        Icon(
-                            Icons.Default.Close,
-                            contentDescription = "Clear crosshair",
-                            tint = QAudioColors.TextSecondary,
-                            modifier = Modifier.size(12.dp)
-                        )
-                    }
-                }
+                // Isolated zero-slop crosshair overlay (120/240 Hz drag without recomposing Nebula or 46 labels!)
+                NebulaCrosshairOverlay(
+                    isFullScreen = isFullScreen,
+                    nyquist = nyquist,
+                    fMin = fMin,
+                    focusDb = focusDb,
+                    accent = dynTheme.accent,
+                    liveSnapshot = liveSnapshot
+                )
             }
 
             // Collapsible Tune drawer in fullscreen (clean obsidian canvas when closed!)
@@ -1367,6 +1283,135 @@ private fun StereoNebulaCard(
                 fontSize = 9.5.sp,
                 color = QAudioColors.TextSecondary.copy(alpha = 0.78f)
             )
+        }
+    }
+}
+
+/**
+ * Isolated zero-slop crosshair overlay for Nebula.
+ * Keeping touch state here means dragging at 120/240 Hz NEVER recomposes StereoNebulaCard,
+ * its 46 frequency labels, or the 4096-pt starfield / mist pipeline!
+ */
+@Composable
+private fun NebulaCrosshairOverlay(
+    isFullScreen: Boolean,
+    nyquist: Double,
+    fMin: Double,
+    focusDb: Float,
+    accent: Color,
+    liveSnapshot: LiveScopeSnapshot?
+) {
+    var inspectNorm by remember { mutableStateOf<Offset?>(null) }
+
+    val gestureMod = if (isFullScreen) {
+        Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val w = size.width.coerceAtLeast(1).toFloat()
+                val h = size.height.coerceAtLeast(1).toFloat()
+                val prev = inspectNorm
+                val startNorm = Offset((down.position.x / w).coerceIn(0f, 1f), (down.position.y / h).coerceIn(0f, 1f))
+                var moved = false
+                var curNorm = startNorm
+                inspectNorm = startNorm
+
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (!change.pressed) {
+                        change.consume()
+                        break
+                    }
+                    val nextNorm = Offset((change.position.x / w).coerceIn(0f, 1f), (change.position.y / h).coerceIn(0f, 1f))
+                    if (abs(nextNorm.x - startNorm.x) > 0.018f || abs(nextNorm.y - startNorm.y) > 0.018f) {
+                        moved = true
+                    }
+                    if (nextNorm != curNorm) {
+                        curNorm = nextNorm
+                        inspectNorm = nextNorm
+                    }
+                    change.consume()
+                }
+
+                // Tapping near an already-pinned crosshair without dragging dismisses it cleanly
+                if (!moved && prev != null && abs(prev.x - startNorm.x) < 0.05f && abs(prev.y - startNorm.y) < 0.05f) {
+                    inspectNorm = null
+                }
+            }
+        }
+    } else {
+        Modifier.pointerInput(Unit) {
+            detectTapGestures { offset ->
+                val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                val prev = inspectNorm
+                inspectNorm = if (prev != null && abs(prev.x - nx) < 0.05f && abs(prev.y - ny) < 0.05f) {
+                    null
+                } else {
+                    Offset(nx, ny)
+                }
+            }
+        }
+    }
+
+    Box(modifier = Modifier.fillMaxSize().then(gestureMod)) {
+        val iPos = inspectNorm
+        if (iPos != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val ix = iPos.x * size.width
+                val iy = iPos.y * size.height
+                drawLine(Color.White.copy(alpha = 0.58f), Offset(ix, 0f), Offset(ix, size.height), strokeWidth = 1.2f)
+                drawLine(Color.White.copy(alpha = 0.58f), Offset(0f, iy), Offset(size.width, iy), strokeWidth = 1.2f)
+                drawCircle(Color.White, radius = 6f, center = Offset(ix, iy), style = Stroke(1.8f))
+                drawCircle(accent, radius = 2.6f, center = Offset(ix, iy))
+            }
+
+            val liveNyq = if (liveSnapshot != null) (liveSnapshot.sampleRate * 0.5).coerceAtLeast(4000.0) else nyquist
+            val liveSpan = ln(liveNyq / fMin).coerceAtLeast(1e-6)
+            val iFreq = fMin * kotlin.math.exp(liveSpan * (1f - iPos.y).toDouble())
+            val freqLbl = if (iFreq >= 1000.0) String.format(Locale.US, "%.2f kHz", iFreq / 1000.0) else String.format(Locale.US, "%.0f Hz", iFreq)
+            val iPanDb = (iPos.x * 2f - 1f) * focusDb
+            val panLbl = when {
+                abs(iPanDb) < 0.25f -> "C 0.0 dB"
+                iPanDb < 0f -> String.format(Locale.US, "L %.1f dB", abs(iPanDb))
+                else -> String.format(Locale.US, "R %.1f dB", iPanDb)
+            }
+            var extraLvl = ""
+            var isOutOfPhase = false
+            if (liveSnapshot != null && liveSnapshot.binAmpL.size >= 32) {
+                val hBins = liveSnapshot.binAmpL.size - 1
+                val kIdx = ((iFreq / liveNyq) * hBins).roundToInt().coerceIn(1, hBins)
+                val avgAmp = 0.5 * (liveSnapshot.binAmpL[kIdx] + liveSnapshot.binAmpR[kIdx])
+                val lvlDb = if (avgAmp > 1e-6) 20.0 * log10(avgAmp) else -120.0
+                val bCorr = if (kIdx < liveSnapshot.binCorr.size) liveSnapshot.binCorr[kIdx] else 1f
+                isOutOfPhase = bCorr < -0.25f && lvlDb > -70.0
+                extraLvl = String.format(Locale.US, " • %.0f dB • Φ%+.2f", lvlDb, bCorr)
+            }
+            val pillAlign = if (iPos.y < 0.22f) Alignment.BottomCenter else Alignment.TopCenter
+            Row(
+                modifier = Modifier
+                    .align(pillAlign)
+                    .padding(vertical = 22.dp, horizontal = 8.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color(0xE00A0F1D))
+                    .clickable { inspectNorm = null }
+                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "$freqLbl • $panLbl$extraLvl",
+                    style = MonoReadoutStyle,
+                    fontSize = 10.sp,
+                    color = if (isOutOfPhase) QAudioColors.StatusDanger else Color.White
+                )
+                Icon(
+                    Icons.Default.Close,
+                    contentDescription = "Clear crosshair",
+                    tint = QAudioColors.TextSecondary,
+                    modifier = Modifier.size(12.dp)
+                )
+            }
         }
     }
 }

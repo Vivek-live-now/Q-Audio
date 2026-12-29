@@ -131,7 +131,8 @@ fun filterBatchItems(
             3 -> item.verdict == ForensicVerdict.UPSAMPLED_CD ||
                 item.verdict == ForensicVerdict.LOSSY_TRANSCODE ||
                 item.verdict == ForensicVerdict.FAKE_24BIT
-            4 -> item.clippedSamples > 0 || item.truePeakDbtp > 0.0f
+            4 -> item.clippedSamples > 0
+            5 -> item.truePeakDbtp > 0.0f
             else -> true
         }
         val matchesQuery = q.isEmpty() ||
@@ -188,7 +189,8 @@ private fun filterTabLabel(filterMode: Int): String = when (filterMode) {
     2 -> "CD"
     3 -> "Flagged"
     4 -> "Clip"
-    5 -> "Skipped"
+    5 -> ">0 dBTP"
+    6 -> "Skipped"
     else -> "All"
 }
 
@@ -254,7 +256,7 @@ fun BatchScanDialog(
     if (!visible) return
     if (!showReports && state is BatchScanUiState.Idle) return
 
-    var filterMode by remember { mutableIntStateOf(0) } // 0=All, 1=HiRes, 2=CD, 3=Flagged, 4=Clip, 5=Skipped
+    var filterMode by remember { mutableIntStateOf(0) } // 0=All, 1=HiRes, 2=CD, 3=Flagged, 4=Clip, 5=>0 dBTP, 6=Skipped
     var sortMode by remember { mutableStateOf(BatchSortMode.WORST_FIRST) }
     var showSortMenu by remember { mutableStateOf(false) }
     var showMoreMenu by remember { mutableStateOf(false) }
@@ -418,8 +420,8 @@ fun BatchScanDialog(
                             )
                             if (!showReports && allItems.isNotEmpty()) {
                                 val exportLabel = filterTabLabel(filterMode)
-                                val exportList = if (filterMode == 5) emptyList() else shownItems
-                                val exportSkipped = if (filterMode == 0 || filterMode == 5) shownSkipped else emptyList()
+                                val exportList = if (filterMode == 6) emptyList() else shownItems
+                                val exportSkipped = if (filterMode == 0 || filterMode == 6) shownSkipped else emptyList()
                                 DropdownMenuItem(
                                     text = { Text("Save CSV ($exportLabel)") },
                                     leadingIcon = { Icon(Icons.Default.Download, null, tint = QAudioColors.LabCyan) },
@@ -531,7 +533,10 @@ fun BatchScanDialog(
                             }
                         }
                         val clippedCount = remember(allItems) {
-                            allItems.count { it.clippedSamples > 0 || it.truePeakDbtp > 0.0f }
+                            allItems.count { it.clippedSamples > 0 }
+                        }
+                        val tpOverCount = remember(allItems) {
+                            allItems.count { it.truePeakDbtp > 0.0f }
                         }
 
                         Row(
@@ -547,8 +552,9 @@ fun BatchScanDialog(
                                 add(2 to "CD ($cdCount)")
                                 add(3 to "Flagged ($flaggedCount)")
                                 add(4 to "Clip ($clippedCount)")
+                                add(5 to ">0 dBTP ($tpOverCount)")
                                 if (allSkipped.isNotEmpty()) {
-                                    add(5 to "Skipped (${allSkipped.size})")
+                                    add(6 to "Skipped (${allSkipped.size})")
                                 }
                             }
                             chips.forEach { (idx, lbl) ->
@@ -561,7 +567,7 @@ fun BatchScanDialog(
                         }
 
                         // Sort / Group / Density Toolbar
-                        if (filterMode != 5 && allItems.isNotEmpty()) {
+                        if (filterMode != 6 && allItems.isNotEmpty()) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -630,7 +636,7 @@ fun BatchScanDialog(
 
                         // List Content
                         val bottomBarPadding = if (selectedUris.isNotEmpty()) 76.dp else 16.dp
-                        if (filterMode == 5) {
+                        if (filterMode == 6) {
                             if (shownSkipped.isEmpty()) {
                                 EmptyAuditHint("No skipped files match your search.", Modifier.weight(1f))
                             } else {
@@ -653,7 +659,8 @@ fun BatchScanDialog(
                                 filterMode == 1 -> "No True Hi-Res tracks in this folder."
                                 filterMode == 2 -> "No CD Quality tracks in this folder."
                                 filterMode == 3 -> "No flagged tracks in this folder."
-                                filterMode == 4 -> "No clipped or intersample-over tracks."
+                                filterMode == 4 -> "No tracks with digital sample clipping."
+                                filterMode == 5 -> "No tracks exceeding 0.0 dBTP."
                                 else -> "No tracks match this filter."
                             }
                             EmptyAuditHint(emptyLabel, Modifier.weight(1f))
