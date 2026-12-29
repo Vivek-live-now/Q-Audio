@@ -386,9 +386,9 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
         nebRowPR.fill(0.0)
         val rtaOut = FloatArray(halfBins + 1)
 
-        // Smooth decay rate scaled gently by target FPS so decay time feels consistent across 15..120 FPS
+        // Smooth decay rate scaled gently by target FPS so decay feels velvety & blazing at 15..120 FPS
         val fpsScale = (60f / targetFps.coerceIn(15, 120)).coerceIn(0.45f, 3.0f)
-        val nebDecay = 0.84.pow(fpsScale.toDouble()).toFloat()
+        val nebDecay = 0.90.pow(fpsScale.toDouble()).toFloat()
         for (i in nebPersist.indices) {
             nebPersist[i] *= nebDecay
         }
@@ -423,7 +423,7 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
             }
         }
 
-        // 3) Build MiRA Gaussian Nebula with +3.5 dB/oct pink tilt (so violet highs glow as brightly as red bass!)
+        // 3) Build electric MiRA Nebula with +4.0 dB/oct pink tilt & additive harmonic glow
         val fMinTilt = 20.0
         val fMaxTilt = (sampleRate * 0.5).coerceAtLeast(40.0)
         val octSpan = log2(fMaxTilt / fMinTilt)
@@ -433,32 +433,36 @@ class LiveAudioEngine(private val scope: CoroutineScope) {
             val tot = nebRowPL[r] + nebRowPR[r]
             if (tot <= 1e-13) continue
             val oct = (r.toDouble() / (nebRows - 1)) * octSpan
-            val tVal = tot * 10.0.pow((3.5 * oct) / 10.0)
+            val tVal = tot * 10.0.pow((4.0 * oct) / 10.0)
             rowTilted[r] = tVal
             if (tVal > maxTilted) maxTilted = tVal
         }
         if (maxTilted > 1e-12) {
-            val floorDb = -30.0
+            val floorDb = -42.0
             val denomC = (nebCols - 1).toFloat()
+            val blendGain = (0.58f * fpsScale).coerceIn(0.28f, 0.90f)
             for (r in 0 until nebRows) {
                 val tVal = rowTilted[r]
                 val tot = nebRowPL[r] + nebRowPR[r]
                 if (tVal <= 1e-13 || tot <= 1e-13) continue
                 val relDb = 10.0 * log10(tVal / maxTilted)
-                val energy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
-                if (energy <= 0.04f) continue
+                val rawEnergy = ((relDb - floorDb) / (-floorDb)).toFloat().coerceIn(0f, 1f)
+                if (rawEnergy <= 0.05f) continue
+                // Boost mid/high presence so the entire crimson->violet column blazes like MiRA!
+                val energy = (rawEnergy.toDouble().pow(0.68).toFloat()).coerceIn(0f, 1f)
                 val pan = ((nebRowPR[r] - nebRowPL[r]) / tot).toFloat().coerceIn(-1f, 1f)
                 val panNorm = (pan + 1f) * 0.5f
-                val sigma = 0.032f + energy * 0.048f
+                val sigma = 0.028f + energy * 0.055f
                 val invTwoSigSq = 1f / (2f * sigma * sigma)
                 val rowBase = r * nebCols
                 for (c in 0 until nebCols) {
                     val d = (c.toFloat() / denomC) - panNorm
                     val g = exp((-d * d * invTwoSigSq).toDouble()).toFloat()
                     val v = energy * g
-                    if (v > nebPersist[rowBase + c]) {
-                        nebPersist[rowBase + c] = v
-                    }
+                    // Additive bloom capped at 1.0 builds rich luminous cores without crushing quiet air
+                    val cur = nebPersist[rowBase + c]
+                    val next = maxOf(cur, (cur + v * blendGain).coerceAtMost(1.0f))
+                    if (v > 0.01f) nebPersist[rowBase + c] = next
                 }
             }
         }

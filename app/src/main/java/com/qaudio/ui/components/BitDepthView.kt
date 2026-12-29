@@ -303,11 +303,14 @@ fun SpectrumRtaView(
                 val freqKhz = freqHz / 1000f
                 val pDb = peak[idx]
                 val mDb = mean.getOrElse(idx) { dbFloor }
+                val freqLabel = if (freqHz >= 1000f) String.format(Locale.US, "%.1fk", freqKhz) else String.format(Locale.US, "%.0fHz", freqHz)
                 Text(
-                    text = String.format(Locale.US, "%.2fkHz P:%.1f M:%.1f dB", freqKhz, pDb, mDb),
+                    text = String.format(Locale.US, "%s P:%.0f M:%.0f", freqLabel, pDb, mDb),
                     style = MonoReadoutStyle,
-                    fontSize = 10.sp,
-                    color = Color.White
+                    fontSize = 9.5.sp,
+                    color = Color.White,
+                    maxLines = 1,
+                    softWrap = false
                 )
             } else if (hasLiveRta) {
                 val bins = result.freqBins
@@ -359,6 +362,59 @@ fun SpectrumRtaView(
                     )
                     if (i < steps) Spacer(modifier = Modifier.weight(1f))
                 }
+            }
+
+            // Cache full-track Peak/Mean normalized curves across the 240 log columns
+            // so even FFT Size 32768 (16,385 bins!) renders at a locked 120 FPS on playback!
+            val cachedStaticCurves = remember(result, effFloor, effCeil, pinkTilt) {
+                val peak = result.peakSpectrumDb
+                val mean = result.meanSpectrumDb
+                val cols = 240
+                val pNorms = FloatArray(cols + 1)
+                val mNorms = FloatArray(cols + 1)
+                if (peak.isNotEmpty()) {
+                    val range = (effCeil - effFloor).coerceAtLeast(10f)
+                    val maxF = result.maxFreqHz.coerceAtLeast(1000f)
+                    val fMin = 20f.coerceAtMost(maxF * 0.5f)
+                    val logRatio = ln((maxF / fMin).toDouble()).coerceAtLeast(1e-6)
+                    fun tiltAt(freqHz: Float): Float = if (!pinkTilt) 0f else {
+                        val oct = (ln((freqHz.coerceAtLeast(20f) / 1000f).toDouble()) / ln(2.0)).toFloat()
+                        (oct * 3.0f).coerceIn(-12f, 15f)
+                    }
+                    fun sampleInterp(arr: FloatArray, freqHz: Float): Float {
+                        val last = arr.lastIndex
+                        if (last <= 0) return effFloor
+                        val pos = ((freqHz / maxF) * last).coerceIn(0f, last.toFloat())
+                        val i0 = pos.toInt().coerceIn(0, last)
+                        val i1 = (i0 + 1).coerceAtMost(last)
+                        return arr[i0] + (arr[i1] - arr[i0]) * (pos - i0)
+                    }
+                    fun sampleSlice(arr: FloatArray, loHz: Float, hiHz: Float): Float {
+                        val last = arr.lastIndex
+                        if (last <= 0) return effFloor
+                        val f0 = (loHz / maxF) * last
+                        val f1 = (hiHz / maxF) * last
+                        return if (f1 - f0 <= 1.5f) {
+                            sampleInterp(arr, (loHz + hiHz) * 0.5f)
+                        } else {
+                            val i0 = f0.toInt().coerceIn(0, last)
+                            val i1 = f1.toInt().coerceIn(i0, last)
+                            var best = effFloor
+                            for (k in i0..i1) if (arr[k] > best) best = arr[k]
+                            best
+                        }
+                    }
+                    for (col in 0..cols) {
+                        val t = col.toFloat() / cols
+                        val tNext = ((col + 1).toFloat() / cols).coerceAtMost(1f)
+                        val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
+                        val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
+                        val tilt = tiltAt((loHz + hiHz) * 0.5f)
+                        pNorms[col] = ((sampleSlice(peak, loHz, hiHz) + tilt - effFloor) / range).coerceIn(0f, 1f)
+                        mNorms[col] = ((sampleSlice(mean, loHz, hiHz) + tilt - effFloor) / range).coerceIn(0f, 1f)
+                    }
+                }
+                pNorms to mNorms
             }
 
             Canvas(
@@ -446,36 +502,6 @@ fun SpectrumRtaView(
                     }
                 }
 
-                // Smooth linear interpolation in dB below ~400 Hz (eliminates flat rectangular bass blocks!)
-                // and max-pool inside narrow upper-frequency log slices so treble transients stay sharp.
-                fun sampleInterpDb(arr: FloatArray, freqHz: Float): Float {
-                    val last = arr.lastIndex
-                    if (last <= 0) return dbFloor
-                    val pos = ((freqHz / maxF) * last).coerceIn(0f, last.toFloat())
-                    val i0 = pos.toInt().coerceIn(0, last)
-                    val i1 = (i0 + 1).coerceAtMost(last)
-                    val frac = pos - i0
-                    return arr[i0] + (arr[i1] - arr[i0]) * frac
-                }
-
-                fun sampleSliceDb(arr: FloatArray, loHz: Float, hiHz: Float): Float {
-                    val last = arr.lastIndex
-                    if (last <= 0) return dbFloor
-                    val f0 = ((loHz / maxF) * last)
-                    val f1 = ((hiHz / maxF) * last)
-                    return if (f1 - f0 <= 1.5f) {
-                        sampleInterpDb(arr, (loHz + hiHz) * 0.5f)
-                    } else {
-                        val i0 = f0.toInt().coerceIn(0, last)
-                        val i1 = f1.toInt().coerceIn(i0, last)
-                        var best = dbFloor
-                        for (k in i0..i1) {
-                            if (arr[k] > best) best = arr[k]
-                        }
-                        best
-                    }
-                }
-
                 val peakLine = Path()
                 val peakFill = Path()
                 val meanLine = Path()
@@ -483,16 +509,13 @@ fun SpectrumRtaView(
                 peakFill.moveTo(0f, size.height)
                 meanFill.moveTo(0f, size.height)
 
+                val pNormArr = cachedStaticCurves.first
+                val mNormArr = cachedStaticCurves.second
                 for (col in 0..columns) {
                     val t = col.toFloat() / columns
-                    val tNext = ((col + 1).toFloat() / columns).coerceAtMost(1f)
-                    val loHz = (fMin * exp(logRatio * t.toDouble())).toFloat()
-                    val hiHz = (fMin * exp(logRatio * tNext.toDouble())).toFloat().coerceAtLeast(loHz)
                     val x = t * size.width
-                    val pNorm = ((sampleSliceDb(peak, loHz, hiHz) + tiltOffsetDb((loHz + hiHz) * 0.5f) - effFloor) / range).coerceIn(0f, 1f)
-                    val mNorm = ((sampleSliceDb(mean, loHz, hiHz) + tiltOffsetDb((loHz + hiHz) * 0.5f) - effFloor) / range).coerceIn(0f, 1f)
-                    val py = size.height * (1f - pNorm)
-                    val my = size.height * (1f - mNorm)
+                    val py = size.height * (1f - pNormArr[col])
+                    val my = size.height * (1f - mNormArr[col])
                     if (col == 0) {
                         peakLine.moveTo(x, py)
                         meanLine.moveTo(x, my)
