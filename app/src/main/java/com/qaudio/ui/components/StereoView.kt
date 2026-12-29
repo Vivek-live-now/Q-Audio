@@ -502,9 +502,9 @@ private fun VectorscopeCanvas(
     accent: Color,
     modifier: Modifier = Modifier
 ) {
-    // FLUX:: MiRA phosphor-trail Bitmap renderer (540x540 SCREEN persistence + single GPU drawImage blit!)
-    // Matches Nebula's 54-60 FPS pipeline, adds CRT persistence glow, and clamps loud stereo inside the circle.
-    val vecSize = 540
+    // FLUX:: MiRA phosphor-trail Bitmap renderer (480x480 SCREEN persistence + single GPU drawImage blit!)
+    // Razor-thin golden-yellow filament + translucent amber aura matching MiRA-Studio_Scope.png!
+    val vecSize = 480
     val vecBmp = remember {
         Bitmap.createBitmap(vecSize, vecSize, Bitmap.Config.ARGB_8888).also {
             it.eraseColor(android.graphics.Color.rgb(3, 5, 11))
@@ -513,16 +513,16 @@ private fun VectorscopeCanvas(
     val vecCanvas = remember { android.graphics.Canvas(vecBmp) }
     val vecFadePaint = remember {
         android.graphics.Paint().apply {
-            // Dreamy FLUX:: MiRA golden CRT phosphor decay (matches MiRA-Studio_Scope.png!)
-            color = android.graphics.Color.argb(26, 3, 5, 11)
+            // Faster clean decay clears muddy ghost silhouettes while keeping a soft warm trail
+            color = android.graphics.Color.argb(42, 3, 5, 11)
             style = android.graphics.Paint.Style.FILL
         }
     }
-    val vecFloats = remember { FloatArray(1024 * 4) }
+    val vecFloats = remember { FloatArray(512 * 4) }
     val vecOuterGlowPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(56, 255, 162, 20)
-            strokeWidth = 14.0f
+            color = android.graphics.Color.argb(24, 255, 130, 12)
+            strokeWidth = 8.5f
             strokeCap = android.graphics.Paint.Cap.ROUND
             style = android.graphics.Paint.Style.STROKE
             xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
@@ -530,8 +530,8 @@ private fun VectorscopeCanvas(
     }
     val vecGlowPaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(96, 255, 218, 48)
-            strokeWidth = 6.0f
+            color = android.graphics.Color.argb(44, 255, 200, 32)
+            strokeWidth = 3.2f
             strokeCap = android.graphics.Paint.Cap.ROUND
             style = android.graphics.Paint.Style.STROKE
             xfermode = android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.SCREEN)
@@ -539,10 +539,17 @@ private fun VectorscopeCanvas(
     }
     val vecCorePaint = remember {
         android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
-            color = android.graphics.Color.argb(250, 255, 248, 200)
-            strokeWidth = 1.6f
+            color = android.graphics.Color.argb(240, 255, 224, 65)
+            strokeWidth = 1.25f
             strokeCap = android.graphics.Paint.Cap.BUTT
             style = android.graphics.Paint.Style.STROKE
+        }
+    }
+    val reticleLabelPaint = remember {
+        android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.argb(148, 220, 228, 240)
+            textSize = 24f
+            textAlign = android.graphics.Paint.Align.CENTER
         }
     }
     val liveVecBitmap = if (liveSnapshot != null && liveSnapshot.vectorL.size >= 4) {
@@ -604,6 +611,15 @@ private fun VectorscopeCanvas(
         val diag = r * 0.7071f
         drawLine(QAudioColors.GridLine.copy(alpha = 0.30f), Offset(cx - diag, cy - diag), Offset(cx + diag, cy + diag), strokeWidth = 1f)
         drawLine(QAudioColors.GridLine.copy(alpha = 0.30f), Offset(cx - diag, cy + diag), Offset(cx + diag, cy - diag), strokeWidth = 1f)
+        // Subtle MiRA-Studio_Scope reticle labels (MONO / +S / -S)
+        val lblNc = drawContext.canvas.nativeCanvas
+        reticleLabelPaint.textSize = (size.minDimension * 0.028f).coerceIn(18f, 30f)
+        reticleLabelPaint.textAlign = android.graphics.Paint.Align.CENTER
+        lblNc.drawText("MONO", cx, (cy - r - 8f).coerceAtLeast(reticleLabelPaint.textSize), reticleLabelPaint)
+        reticleLabelPaint.textAlign = android.graphics.Paint.Align.LEFT
+        lblNc.drawText("+S", (cx - r).coerceAtLeast(4f), cy - 8f, reticleLabelPaint)
+        reticleLabelPaint.textAlign = android.graphics.Paint.Align.RIGHT
+        lblNc.drawText("-S", (cx + r).coerceAtMost(size.width - 4f), cy - 8f, reticleLabelPaint)
 
         // Full-track background point cloud shown when stopped/offline (live uses pure CRT phosphor Bitmap!)
         if (liveVecBitmap == null && cachedUnitDots.size >= 2) {
@@ -847,17 +863,17 @@ private fun StereoNebulaCard(
                         val y = (1f - fNorm) * offH
 
                         val rgb = nebulaMiraHueRich(fNorm)
-                        // Strong electric neon plasma glow matching MiRA-Studio_Immersive-1 (saturated, vivid highs!)
-                        val densityComp = (1f - fNorm * 0.34f).coerceIn(0.60f, 1f)
-                        val alpha = ((0.16f + energy * 0.38f) * densityComp * 255f).toInt().coerceIn(16, 108)
+                        // Vibrant electric neon plasma while keeping 10-20 K crisp magenta (no frosty whiteout!)
+                        val densityComp = (1f - fNorm * 0.48f).coerceIn(0.46f, 1f)
+                        val alpha = ((0.14f + energy * 0.34f) * densityComp * 255f).toInt().coerceIn(14, 96)
                         trailDotPaint.color = android.graphics.Color.argb(
                             alpha,
                             android.graphics.Color.red(rgb),
                             android.graphics.Color.green(rgb),
                             android.graphics.Color.blue(rgb)
                         )
-                        val rad = (10f + energy * 17f) * radScale
-                        spriteDst.set(x - rad, y - rad * 0.58f, x + rad, y + rad * 0.58f)
+                        val rad = (9f + energy * 11f) * radScale
+                        spriteDst.set(x - rad, y - rad * 0.56f, x + rad, y + rad * 0.56f)
                         offCanvas.drawBitmap(glowSprite, null, spriteDst, trailDotPaint)
                     }
 
@@ -871,9 +887,9 @@ private fun StereoNebulaCard(
                             stampMist(f0 + (f1 - f0) * t, aL[k] + (aL[k + 1] - aL[k]) * t, aR[k] + (aR[k + 1] - aR[k]) * t, 1.05f)
                         }
                     }
-                    // Step 3 on the soft mist layer keeps 60 FPS effortless (ALL 2048 real bins stay crisp in Layer 2!)
-                    for (k in (interpEnd + 1)..halfBins step 3) {
-                        stampMist((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 0.92f)
+                    // Step 4 on soft mist locks steady 50-60 FPS (ALL 2048 real bins stay crisp in Layer 2!)
+                    for (k in (interpEnd + 1)..halfBins step 4) {
+                        stampMist((k.toDouble() / halfBins) * nyq, aL[k], aR[k], 1.0f)
                     }
                     offBmp.asImageBitmap()
                 }
